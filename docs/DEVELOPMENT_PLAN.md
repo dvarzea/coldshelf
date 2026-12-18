@@ -101,12 +101,14 @@ Create the minimum runnable test target and build metadata before a task's first
 **Acceptance set**  `crates/win/tests/eligibility.rs`<br>
 **Contract**  `SimRig inventory → classify(Inventory, Fingerprint) -> Eligibility`
 
-- [ ] Specify `reused_letter_is_not_identity` in the acceptance set. Replace the device behind F: or duplicate its serial. Both reject. A correctly matched disk with changed number is recognized. Reject every excluded topology and unverified hidden volume.
+- [ ] Specify `reused_letter_is_not_identity` in the acceptance set. Replace the device behind F: or duplicate its hardware serial. Both reject. A correctly matched disk with changed number is recognized. Reject every excluded topology and unverified hidden volume.
 - [ ] **Integration case.** Swap the candidate after approval but before opening the control handle. Expect `IdentityChanged` and no write. Change only the disk number and expect the original DiskId to remain valid.
+- [ ] Add failing case `volume_change_is_not_new_hardware` in `eligibility.rs`. With stable hardware, layout and topology, vary GUID only, NTFS serial only and both. Require IdentityChanged without changing enrollment. Reject the same GUID-change candidate for re-verification when another enrollment holds its serial, even if absent. Also reject changed hardware, layout, topology, duplicates and unresolved evidence.
 - [ ] Run `cargo test -p cs-win --test eligibility` and confirm the missing behavior causes the expected failure.
 - [ ] On explicit discovery only, collect volume extents, mount folders, hardware IDs, the [VolumeId pair](CONTRACTS.md#root-binding) for the online data volume, layout and system roles (boot, recovery, paging and dump) in a read-only inventory.
 - [ ] Classify the inventory without further I/O. Deduplicate paths by physical evidence. Issue a candidate only for one unambiguous supported mapping. Return a stable denial code and user-readable explanation otherwise.
 - [ ] Cover missing and conflicting identifiers, duplicate paths to one disk, mirrored extents, changed layouts, protected roles, encryption and unreadable role information in a table-driven test.
+- [ ] Classify [re-verification eligibility](CONTRACTS.md#volume-re-verification) separately from ordinary eligibility. Compare the hardware portion of the fingerprint independently from VolumeId. A recoverable mismatch never grants ordinary access.
 - [ ] Rerun `cargo test -p cs-win --test eligibility` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g0: identify eligible hardware without enrolling it`.
 
@@ -175,24 +177,26 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-02](#cs-02)  ·  [Shared contract](CONTRACTS.md#messages)
 
-**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/` (including `lease-target.json` and `lease-target-same-serial.json`), `tools/approval/src/main.rs`, `crates/service/src/approval.rs`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
+**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/` (including `lease-target.json` and `lease-target-same-serial.json`), `qa/fixtures/protocol/reverify-{approve,cancel,expired,clone}.json`, `tools/approval/src/main.rs`, `crates/service/src/approval.rs`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
 **Acceptance set**  `crates/service/tests/authorization.rs`<br>
 **Contract**  `Eligibility and Snapshot → handle(VerifiedCaller, Request) -> Reply`
 
 - [ ] Specify `reject_untrusted_control` in the acceptance set. Remote, wrong-owner, stale, oversized, malformed and raw-command requests cause zero device effects. Enrollment without administrator authorization fails. An owner can list approved disks.
 - [ ] **Integration case.** Exercise partial reads, multiple frames, replay, invalid versions, a different local account, a forged owner field, token reuse and a disconnected caller. Assert the simulated device trace is unchanged after rejection.
+- [ ] Add failing case `reverify_requires_bound_approval` in `authorization.rs`. Round-trip approve, cancel, expired-challenge and clone-rejection fixtures. Reject replay, alternate session, substitution of either pair, a stale revision and a client-supplied replacement. A valid approval authorizes exactly one matching operation. No test may trigger a device command.
 - [ ] Run `cargo test -p cs-service --test authorization` and confirm the missing behavior causes the expected failure.
 - [ ] Own the v1 envelope, `qa/fixtures/protocol/`, machine migration 001 and the local client codec used by the desktop. Define positive and denial fixtures before wiring OS transport. Store the verified enrollment [VolumeId](CONTRACTS.md#root-binding) in machine migration 001. Round-trip the two lease reply fixtures in the authorization suite. Preserve the decimal serial above 2^53 exactly and assert the distinct GUIDs produce unequal identities. Reject partial pairs, overflow and client-supplied volume claims.
 - [ ] Implement the [UAC helper and service verification](CONTRACTS.md#administrator-approval). Test owner and approving administrator with different credentials in one interactive session. Reject a different session, a non-elevated caller, canceled UAC, expired challenge, changed owner request and replay.
 - [ ] Create a restricted local-only named pipe, verify both endpoints and caller identity, cap messages at 64 KiB, use protocol version 1 and fixed operation enums.
 - [ ] Initialize a protected machine store through a configurable path. Use an isolated temporary database in tests.
-- [ ] Commit only the approved enrollment or owner binding. Assert no drive state change, no elevated UI and no webview access to approval secrets.
+- [ ] Allow only the specifically approved enrollment, re-verification or owner change. Assert no drive state change, no elevated UI and no webview access to approval secrets.
+- [ ] Define [ReverifyVolume and the helper display](CONTRACTS.md#volume-re-verification). Bind both pairs and the intended owner, session and revisions to the existing one-time challenge. Assert the real approval view model includes model, capacity, serial suffix, old and new pairs, possible causes and the conditional data-loss warning. Use a test transaction for the authorization boundary until CS-07 implements the durable update.
 - [ ] Rerun `cargo test -p cs-service --test authorization` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: secure the windows service boundary`.
 
 **Return the authenticated protocol.** Provide a fake single-owner endpoint, validated request types and snapshot fixtures. Include a separate Windows transport test using an isolated pipe name and no persistent service installation.
 
-**Consumers** [CS-06](#cs-06), [CS-07](#cs-07), [CS-08](#cs-08), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-06](#cs-06), [CS-07](#cs-07), [CS-08](#cs-08), [CS-09](#cs-09), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-06
 
@@ -206,12 +210,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 - [ ] Specify `restart_after_offline` in the acceptance set. Crash after each recorded phase. Restart with Windows offline and motor unknown. Expect no repeated command and an available On action. Replaying a request, swapping the device or clicking twice produces no second effect.
 - [ ] **Integration case.** Run concurrent Park and Activate with the same revision. Only one can start. Replay its request ID after restart, then reuse it with a different payload. Neither case may send another device command.
+- [ ] Add failing case `identity_block_precedes_device_io` in `reconciliation.rs`. With a recorded mismatch, attempt manual and timed parking, activation, administrator recovery and replay of queued work after a restart. Expect no lock, mount, attribute write or motor command. The unrelated disk stays usable.
 - [ ] Run `cargo test -p cs-service --test reconciliation` and confirm the missing behavior causes the expected failure.
 - [ ] Create one mailbox per enrollment. Require request deduplication and revision comparison inside the serialized critical section. Persist a pending record before any device mutation.
 - [ ] Implement the power sequence in the shared contract. Model failure before and after each durable write. A timeout is a reason to inspect observed access before deciding whether recovery is necessary.
 - [ ] Record intent durably, execute one operation per disk, recheck identity at mutation, publish observed outcomes and reconcile on startup, removal and service loss.
 - [ ] Add a read-only recovery list and a separately confirmed, identity-checked administrator online action. Build an unsigned development utility here. CS-22 signs and verifies it for distribution. Test prior offline state, stale ownership and a crash after a persistent flag write.
 - [ ] Stop before mutation if journal persistence fails.
+- [ ] Enforce the [identity block](CONTRACTS.md#volume-re-verification) before power operations and in independent recovery. Preserve the existing journal and ownership evidence. Route approval to the serialized service operation without calling the power adapter. CS-07 owns the transaction that includes reservations.
 - [ ] Rerun `cargo test -p cs-service --test reconciliation` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: serialize disk control and recover crashes`.
 
@@ -225,12 +231,13 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-05](#cs-05), [CS-06](#cs-06)  ·  [Shared contract](CONTRACTS.md#timing)
 
-**Files**  `crates/core/src/idle.rs`, `crates/core/tests/idle.rs`, `crates/service/tests/idle.rs`, `crates/service/migrations/003_reservations.sql`, `crates/service/src/{counters,timers,leases}.rs`<br>
+**Files**  `crates/core/src/idle.rs`, `crates/core/tests/idle.rs`, `crates/service/tests/idle.rs`, `crates/service/migrations/003_reservations.sql`, `crates/service/src/{counters,timers,leases,reverify}.rs`<br>
 **Acceptance set**  `crates/core/tests/idle.rs` and `crates/service/tests/idle.rs`<br>
 **Contract**  `Snapshot and Sample → evaluate_idle(Policy, Sample, Holds, Clock) -> Decision`
 
 - [ ] Specify `busy_at_deadline` in the acceptance set. No park at 29:59. Eligible at 30:00 with clean observations. Activity at 29:59 resets the clock. A busy lock at 30:00 permits retries at 31:00 and 36:00 only, assuming no intervening activity. Assert no fourth attempt or notification loop over 24 idle hours. Missing samples, resume, a hold or active job cannot trigger parking.
 - [ ] **Integration case.** Race job acquisition with a park request. An accepted lease blocks the operation and an accepted park rejects the lease. Expiration never permits an immediate forced park.
+- [ ] Add failing case `reverify_is_atomic_across_restart` in service `idle.rs`. Inject failure before commit, between each database write and after commit before reply. Expect either the old blocked pair with no successful audit event or the new pair with exactly one revision increment, one audit event and no valid old leases. Replay the request and verify no second update. Race a conflicting enrollment against approval and require rejection if the serial is no longer unique.
 - [ ] Run `cargo test -p cs-core --test idle` and `cargo test -p cs-service --test idle` and confirm the missing behavior causes the expected failure.
 - [ ] Implement pure decisions with clock injection first, then connect counters and lease ownership. Keep the 5-second sampler online-only. Start a full quiet window after a hold, missed interval or lost client.
 - [ ] Test 5, 30 and 240 minutes, disabled mode, 2-minute startup opt-in, [bounded retry](CONTRACTS.md#contention), a hold set Monday at 02:00 ending Tuesday at 08:00, missing counters and long suspend. Use exact boundary values rather than sleeping in tests.
@@ -240,6 +247,7 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Cover loss of renewal, explicit Retry after three blocked attempts and a fresh full quiet period after activity.
 - [ ] Expired leases require a new observation period and lock checks.
 - [ ] Treat OS motor sleep separately from access.
+- [ ] Implement [the durable re-verification transaction](CONTRACTS.md#volume-re-verification) using the existing actor and machine store. Deny acquisition, renewal and active guard checks immediately on mismatch. Invalidate previous grants, pending actions and stale publication authority. Reconcile from committed state on startup without replaying approval or device commands. Exercise an interrupted scan and an unaffected second disk.
 - [ ] Rerun `cargo test -p cs-core --test idle` and require all cases to pass. Also require `cargo test -p cs-service --test idle` to pass too.
 - [ ] Review the scoped diff and commit as `g1: implement idle, holds and startup rules`.
 
@@ -276,7 +284,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Enroll and manage multiple disks**  ·  Desktop  ·  G1
 
-**Requires** [CS-07](#cs-07), [CS-08](#cs-08)  ·  [Shared contract](CONTRACTS.md#timing)
+**Requires** [CS-05](#cs-05), [CS-07](#cs-07), [CS-08](#cs-08)  ·  [Shared contract](CONTRACTS.md#timing)
 
 **Files**  `apps/desktop/src/{AddDisk,Disks,Settings,Activity}.svelte`, `apps/desktop/src-tauri/src/{settings,blockers}.rs`<br>
 **Acceptance set**  `apps/desktop/src/settings.test.ts`<br>
@@ -284,12 +292,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 - [ ] Specify `enrollment_is_explicit` in the acceptance set. No inventory scan on window open. The wizard shows every affected volume and exclusions. Enrollment changes no power state. Updating A leaves B alone. Removal offers metadata and access choices.
 - [ ] **Integration case.** Open two settings editors against one revision. Require refresh after the first save. Test removal while a job is active, removal of an absent disk and refusal of a changed candidate.
+- [ ] Add failing case `reverify_is_explicit_and_warns_on_serial_change` in `settings.test.ts`. Exercise the four CS-05 fixtures. A unique GUID-only change offers Re-verify volume without claiming files were lost. A serial change warns of possible loss and recommends verification before archiving. Cancel and expiry keep controls blocked. Ambiguity, a hardware or layout change and clone detection offer no approval path.
 - [ ] Run `npm test --workspace apps/desktop -- --run src/settings.test.ts` and confirm the missing behavior causes the expected failure.
 - [ ] Build a scan warning, whole-disk disclosure including reboot persistence, optional indexing trade-offs and explicit confirmation using CS-05’s helper. Re-resolve the candidate after admin approval. Canceling any step must leave enrollment and power state untouched.
 - [ ] Show a bounded retry countdown, one notification and Retry. Support optional [known-file diagnostics](CONTRACTS.md#contention) with the owner’s consent. Test no known file, no results and access denied. Never change indexing or shut down an application.
 - [ ] Round-trip paused automation, timeout, hold, startup preference, custom name and per-disk state. Expose read-only exclusion reasons, the selected mount paths and occupied-letter guidance.
 - [ ] Add explicit discovery warning, admin enrollment flow, custom names, timer validation, startup choices, login/tray preferences, activity filters and removal.
 - [ ] Show why a disk is ineligible and prevent a stale confirmation from targeting changed hardware.
+- [ ] Render the [re-verification flow](CONTRACTS.md#volume-re-verification) from the service snapshot. Launch CS-05’s protected helper only on explicit action. Do not send replacement identities from the webview. On committed success show the rescan requirement, retain the changed-serial warning and avoid automatic wake, retry or scan.
 - [ ] Rerun `npm test --workspace apps/desktop -- --run src/settings.test.ts` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: enroll and manage multiple disks`.
 
@@ -309,12 +319,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 - [ ] Specify `two_disks_one_busy` in the acceptance set. With A held open and B idle, only B parks. Disconnect the client during parking, restart and restore B. Exactly one mutation occurs per intent and the timeline explains A.
 - [ ] **Integration case.** Assert no activity on one disk resets another disk’s timer. Verify blocked actions never enter the device trace. Prove a recovery request refuses a changed identity.
+- [ ] Add failing case `reverify_recovers_only_the_approved_disk` in `controller.rs`. On A, simulate a GUID change, denial, fresh approval and reconnect. Verify the new revision, one audit event, invalid old lease, rescan guidance and zero power commands. B remains unchanged. A colliding enrollment must never reach approval.
 - [ ] Run `cargo test -p cs-service --test controller` and confirm the missing behavior causes the expected failure.
 - [ ] Run the real client codec, service actor and timer policy against injected device adapters. Use the same enrollment approval path as the desktop with a synthetic caller.
 - [ ] Capture ordered timelines for A busy while B parks, disconnect and reconnect during activation, maintenance hold, service restart and offline recovery without a UI.
 - [ ] Connect the same policy and device adapters used by the real service to the simulator.
 - [ ] Record an independent Disk Management recovery procedure, including what to do if a letter is occupied.
 - [ ] No formatting or initialization.
+- [ ] Include the [changed-volume recovery line](recovery.md#changed-volume) in the independent guide and verify that the simulated controller reports the same next steps. Leave live catalogue freshness assertions to CS-15.
 - [ ] Rerun `cargo test -p cs-service --test controller` and require all cases to pass.
 - [ ] **Separate validation.** Demonstrate enrollment, tray control, automatic parking, holds, busy retry, service interruption, independent recovery and removal on a spare disk. Do not use a personal archive for this test.
 - [ ] Review the scoped diff and commit as `g1: validate the complete controller`.
@@ -391,6 +403,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 - [ ] Specify `interrupted_generation_is_hidden` in the scan suite. Simulate cancellation, disconnect, lease revocation between batches and root replacement just before publication. Stop further reads and preserve the last successful generation.
 - [ ] **Integration case.** In `ntfs_walk.rs` run `scan` through the production [NTFS binding and walker](CONTRACTS.md#root-binding) with a test lease on a temporary system-drive NTFS tree. Force multiple batches. Use real directory handles and real entries for every traversal case below.
+- [ ] Add failing case `old_generations_stay_stale_after_reverify` in `scan.rs`. Supply synthetic target revisions A → B → A, a late old scan and a canceled refresh. Preserve all prior generations as stale for the affected disk, leave other disks unchanged and reject stale publication. Only freshly covered entries in a successful current-generation scan regain eligibility.
 - [ ] Run `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk` on Windows and confirm the missing behaviors fail.
 - [ ] Implement the owner-side Windows `RootBinding` and `BoundRoot` in `ntfs.rs` with filesystem APIs only. Retain the checked root and perform the actual relative walk in `next_batch`. No dependency on `cs-win`, disk adapters, service or desktop. Keep CS-01 fakes for deterministic fault injection.
 - [ ] In `wrong_volume_never_enumerates`, change only the fixture target GUID while keeping the observed serial. Require VolumeMismatch before the first enumeration. Also reject a changed serial under the same GUID. Never use a second disk.
@@ -398,9 +411,10 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Create a junction to an ancestor and a junction to a sibling outside the scan root. Require termination, skipped-link reports and no visits to the outside sentinel. Clean up the links without traversing them.
 - [ ] Assert two hard-link names retain distinct paths and the same file ID. Rename a file between scans and verify the updated path. Round-trip unusual NTFS names, including non-BMP and unpaired UTF-16 code units, through stored raw components without lossy conversion.
 - [ ] Open the owner store on a fixed system path. Apply [root binding checks](CONTRACTS.md#root-binding) at entry, each batch and publication. Traverse via the retained root, preserve lossless names and skip reparse points without resolving their targets.
-- [ ] Own the [publication transaction](CONTRACTS.md#catalogue-publication) under migration 001. Use a per-root scan generation, cancellation tokens, bounded transactions and coverage records. Leave a previous complete generation queryable during scans. Preserve stale entries only under inaccessible subtrees.
+- [ ] Own the [publication transaction](CONTRACTS.md#catalogue-publication) under migration 001. Use a per-root scan generation, cancellation tokens, bounded transactions and coverage records. Leave a previous complete generation queryable during scans. Within the same verified identity, carry stale entries forward only under inaccessible subtrees. Never carry old-volume entries into a new identity’s live generation.
 - [ ] Record skipped items, root exclusions and volume-relative identities in owner migration 001.
 - [ ] Keep entries, hash history and tags independent of mutable paths.
+- [ ] Use CS-01 values only. Preserve the target pair and topology revision with generation provenance. Reconcile stale history idempotently per disk without deleting prior entries or rewriting their identities. Keep the [catalogue recovery rule](CONTRACTS.md#volume-re-verification) independent of service messages, desktop and future hash tables.
 - [ ] Rerun `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk` on Windows. Require both to pass. Record unavailable fixture capabilities as incomplete, never substitute fake traversal results.
 - [ ] Review the scoped diff and commit as `g3: publish a reliable offline catalogue`.
 
@@ -447,6 +461,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 - [ ] Specify `junction_changed_after_search` in the acceptance set. Cancel yields no wake. A replacement disk, changed file ID, substituted junction or missing file produces a visible stale result and no shell call.
 - [ ] **Integration case.** Replace a directory with a junction between component checks. Substitute a same-name same-size object and cancel a wake prompt. Expect zero out-of-root opens and no arbitrary launch.
+- [ ] Add failing case `missed_reverification_requires_rescan` in desktop `lease.rs` tests. Drop the success event and restart against the newer CS-05 snapshot. Even a matching filename and file ID must not permit live selection before a successful current scan. Exercise stale selection in `resolve.rs` and stale history, retained baseline provenance and new-volume verification labels in `catalogue.test.ts` using synthetic baseline data.
 - [ ] Run `cargo test -p cs-library --test resolve`, `cargo test -p cs-desktop --test lease` and `npm test --workspace apps/desktop -- --run src/catalogue.test.ts` and confirm the missing behavior causes the expected failure.
 - [ ] In `lease.rs`, wire the [production guard](CONTRACTS.md#lease-interface) to CS-07. Decode both CS-05 lease fixtures and pass the authenticated LeaseTarget unchanged to [CS-13’s production binding](CONTRACTS.md#root-binding). Use its handle-derived VolumeId and retained walker. No desktop traversal implementation.
 - [ ] In the desktop lease suite, bind a temporary NTFS root with a matching test target. Substitute only the GUID as in the same-serial fixture and require VolumeMismatch before enumeration. Cover a reused letter, replaced directory and redirected ancestor. No owner path may appear in service requests. Verify lease loss, cancellation, a rejected Park while leased and no fake fallback.
@@ -455,9 +470,10 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Keep live resolution in the owner process. Reject absolute components, parent traversal, redirected ancestors and substituted final files. Use the containing directory alone if file selection cannot be guaranteed.
 - [ ] Route approval through the disk actor.
 - [ ] Verify the resulting volume, path components, final object by handle and file identity against the selected entry.
-- [ ] Show the containing folder with selection after validation. If the original item cannot be identified confidently, open only the verified containing folder after user review.
+- [ ] Show the containing folder with selection after validation. If the original item cannot be identified confidently, open only the verified containing folder after user review. Never use this fallback to bypass a required rescan.
 - [ ] Never auto-execute archived content.
 - [ ] Offer rescan on mismatch.
+- [ ] Apply [catalogue reconciliation](CONTRACTS.md#volume-re-verification) on notification and full snapshot refresh. Do not trust cached selections on disconnect, failed reconciliation or incomplete refresh. Require fresh root approval and display verification against the new volume separately from the preserved baseline source. Keep earlier generations available as history only.
 - [ ] Rerun `cargo test -p cs-library --test resolve`, `cargo test -p cs-desktop --test lease` and `npm test --workspace apps/desktop -- --run src/catalogue.test.ts`. Require all to pass.
 - [ ] **Separate validation.** Demonstrate correct and mismatched root binding plus real service lease enforcement on approved lab hardware, then browse the published catalogue with that disk unavailable. Assert zero attempted device access and record end-to-end search latency.
 - [ ] Review the scoped diff and commit as `g3: resolve an offline result safely`.

@@ -33,7 +33,7 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | [CS-06](DEVELOPMENT_PLAN.md#cs-06) | G1 | Service | 04, 05 | Serialize disk control and recover crashes |
 | [CS-07](DEVELOPMENT_PLAN.md#cs-07) | G1 | Policy | 05, 06 | Implement idle, holds and startup rules |
 | [CS-08](DEVELOPMENT_PLAN.md#cs-08) | G1 | Desktop | 05 | Build the tray and dashboard |
-| [CS-09](DEVELOPMENT_PLAN.md#cs-09) | G1 | Desktop | 07, 08 | Enroll and manage multiple disks |
+| [CS-09](DEVELOPMENT_PLAN.md#cs-09) | G1 | Desktop | 05, 07, 08 | Enroll and manage multiple disks |
 | [CS-10](DEVELOPMENT_PLAN.md#cs-10) | G1 | Integration | 09 | Validate the complete controller |
 | [CS-11](DEVELOPMENT_PLAN.md#cs-11) | G2 | Health | 06 | Bundle and isolate smartctl |
 | [CS-12](DEVELOPMENT_PLAN.md#cs-12) | G2 | Health | 07, 08, 11 | Report health without waking disks |
@@ -55,7 +55,7 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 - **Library** start 13 after 01. Use fakes for controlled failures and the production walker on temporary NTFS directories for traversal. No service, desktop, disk adapter or managed disk is required. After 13 integrates, 14 owns the edits to `scan.rs` and `store.rs` for [atomic catalogue publication](CONTRACTS.md#catalogue-publication) and reruns the real walker suite.
 - **Desktop integration** task 15 uses the CS-05 lease fixtures, CS-07 reservation, CS-08 shell, CS-13 walker and CS-14 search API. It owns the lease guard, catalogue UI and safe selection. Keep the walker in the library.
 - **Windows and service** after 02, run 03 → 04 alongside 05. Task 08 uses protocol fixtures from 05. Task 06 requires 04 and 05. Software proofs and simulated capabilities permit dependent code to proceed while hardware evidence stays pending.
-- **Controller and health** after 06, start 07 and 11 in parallel. Task 07 also consumes the CS-05 lease fixtures. Once 07 and 08 land, 09 → 10 can proceed independently from catalogue integration. Task 12 also needs 11.
+- **Controller and health** after 06, start 07 and 11 in parallel. Task 07 also consumes the CS-05 lease fixtures. Once 07 and 08 land, 09 uses the approval fixtures from 05. Then 10 validates controller recovery independently from catalogue integration. Task 12 also needs 11.
 - **Archive** continue 16 → 17, then split 18 and 19 once each has its listed inputs. The scheduler requires 12. Integrate both before 20.
 - **Release** combine 10 and 20 before 21 → 22 → 23. Implementation may proceed on simulated inputs while hardware checks remain open. The first release requires **all six gates** and CS-23 evidence. No preview release, reduced scope or live support claim follows from an intermediate milestone. Re-estimate after G0 using measured effort and test results.
 
@@ -68,6 +68,7 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | Service startup, actor registration and commands | 05 and 06 | Later tasks add one module at a time. Coordinate edits to startup and request dispatch. Keep policy, health and job implementation out of the transport |
 | npm workspace, desktop CI, routes and global state | 08 | Feature owners own their view and tests. Integrate shared navigation and state registration serially |
 | [VolumeId and root binding](CONTRACTS.md#root-binding) | 01 | 05 owns the shared reply fixtures. 07 validates enrollment and renewal. 13 owns the NTFS walker and `ntfs_walk.rs`. 15 passes the decoded target to that walker without duplicating it |
+| [Re-verify volume](CONTRACTS.md#volume-re-verification) | 02 | 02 classifies evidence. 05 owns the helper and fixtures. 06 blocks device actions. 07 commits the update and revokes leases. 09 displays the owner action and starts the protected helper. 10 checks the [recovery guide](recovery.md#changed-volume). 13 handles stale generations using core values alone. 15 reconciles owner state and gates live selection |
 | SQLite migrations | 05 and 13 | Respect [migration ownership](CONTRACTS.md#library). Allocate unique numbers before a concurrent schema change. Preserve prior migration bytes |
 | Installer and release evidence | 22 and 23 | Reject mismatched artifacts. The exact candidate under review must match the checks and evidence |
 
