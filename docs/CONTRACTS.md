@@ -23,6 +23,12 @@ The core owns value types, fake time and device abstractions. Windows code alone
 
 **Fixture vocabulary.** Use A and B as synthetic labels. A starts online with a verified single NTFS data volume. B starts offline with unknown motor state. Add variants busy-A, protected-A, missing-A, replacement-at-A, ambiguous-A, offline-unsupported and interrupted-copy. Test-only factories supply deterministic UUIDs, fake time, independent state and ordered events. A host-adapter call from a fixture is a test failure even when Windows denies it.
 
+### Lease interface
+
+CS-01 defines a small `JobLease` trait in `cs-core` with `disk_id() -> DiskId` and `check() -> Result<(), LeaseError>` on a borrowed lease. Include Revoked, Expired and Disconnected results. An injected fake controls time and failure points in tests only. CS-13 takes a borrowed trait instance and checks the disk binding at entry, before every batch and before publication. On failure it stops new reads and discards the unpublished generation. The old generation remains visible.
+
+CS-07 owns the real service reservation. CS-15 implements the renewing desktop guard over that protocol, holds it for the entire scan and releases it on completion, cancellation or error. Fail closed if renewal cannot be confirmed before expiry. Service arbitration and a fresh idle window remain mandatory after a disconnect. Never fall back to a fake in a production build. CS-14 reads published data without any lease.
+
 ## Messages
 
 **Owner** 05 publishes `qa/fixtures/protocol/`. Tasks 06, 08 and 10 consume identical bytes. Add round-trip tests on both sides. The trusted owner desktop talks to the service over a local named pipe. Do not expose a generic pipe or shell bridge to webview JavaScript.
@@ -34,6 +40,14 @@ The core owns value types, fake time and device abstractions. Windows code alone
 - Per-disk mutations carry requestId, diskId and expectedRevision. For enrollment use the single-use candidate approval instead. Global policy changes use their own settings revision. Never accept arbitrary device paths, raw arguments, executable names or owner file paths over this boundary.
 - Scope deduplication to the authenticated owner and request ID. Same request with identical normalized payload returns its prior result or pending state. Reuse with changed payload returns RequestConflict. Persist command results and disk revisions across restarts. A stale revision must not mutate hardware even after deduplication history expires.
 - On reconnect, fetch a full authoritative snapshot list before accepting clicks. Apply events only for the current service session and newer revisions. Refresh after gaps. A sample timestamp or display countdown alone must not invalidate an otherwise current user command.
+
+### Administrator approval
+
+1. The owner-side Rust client requests a pending operation over the normal authenticated pipe. The service binds it to the caller SID and session, operation, candidate fingerprint and topology revision (or proposed owner for a change), plus a one-time random challenge with a 60-second lifetime. First-owner provisioning uses a restricted bootstrap request that grants no disk authority.
+2. The native client starts the installed helper by fixed protected path with the Windows [runas verb](https://learn.microsoft.com/en-us/windows/win32/shell/launch). Pass only an opaque pending-operation ID. Neither a command-line ID nor UI-supplied identity authorizes the operation. No elevated handle, token or challenge reaches the webview.
+3. The helper connects to a separate local administrator-only approval pipe, verifies the service and displays the operation and owner from service state. Show disk model, capacity, serial suffix, affected mounts and persistent offline behavior for enrollment. An administrator using different credentials approves the named owner only. Do not silently substitute the administrator as owner.
+4. The service [authenticates the connected pipe client](https://learn.microsoft.com/en-us/windows/win32/ipc/impersonating-a-named-pipe-client), checks an elevated administrator token and the initiating interactive session, then reverts impersonation before executing service work. Fail closed on verification failure. Verify challenge, owner connection, action and current topology again. Consume the pending request atomically with the enrollment or owner update. Return only the result to the UI.
+5. On cancellation, timeout, disconnect, replacement, replay or restart, invalidate the request. Reject ordinary owner requests on the approval endpoint and unapproved enrollment on the normal endpoint. No disk state change follows enrollment. CS-05 supplies simulated identities and an isolated transport test. CS-22 verifies the protected, signed path and real UAC flow in a VM.
 
 **Example command and observed result** using synthetic values. The user asked for Off. Windows completed the transition, but the motor could not be verified.
 
@@ -97,7 +111,24 @@ The core owns value types, fake time and device abstractions. Windows code alone
 
 The offline proof is an in-process capability, consumed once. It cannot be constructed from JSON, disk number, prior journal or a stale snapshot. A device removal invalidates it. If the stack requires dropping a lock before the protected change, do not claim support. Lab evidence must describe the actual behavior.
 
+### Persistence and ownership
+
+CS-03 sets [SET_DISK_ATTRIBUTES.Persist](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-set_disk_attributes) to TRUE on both transitions. Mask only DISK_ATTRIBUTE_OFFLINE. Set that bit for Park and clear it for Activate. Confirm resulting access. Treat unsupported persistence or incomplete readback as an explicit capability failure. Never silently substitute volatile parking.
+
+CS-06 stores the prior offline state, initiating operation, target identity, requested flag and reconciliation result durably. A previously offline disk, ambiguous ownership, conflicting outside changes or an interrupted write is never sufficient authorization for automatic activation. Recovery requires verified identity and explicit administrator action when ownership is uncertain. After reboot, retain historical motor readings only as history. Never infer standby from an offline volume. Do not silently issue another standby command.
+
+CS-09 and CS-22 offer verified restoration of ColdShelf-owned access changes before removal or uninstall. If the owner chooses to remain offline, or the target is missing or blocked, preserve a recovery record outside the installation directory and require explicit acknowledgement before proceeding. Include independent Disk Management directions. Exercise restart after Park and after Activate, service failure, prior offline state, changed identity and failed restoration. No unapproved access changes or blanket online sweep.
+
 **Crash matrix.** Inject failure before intent, after intent, during locking, after the offline call but before confirmation, after standby, after online but before mount validation and after durable result but before reply. After restart reconcile only. Recovery must not repeat a device command, mount an ambiguous device, erase a previous warning or lose the independent recovery route.
+
+### Contention
+
+A failed [exclusive volume lock](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_lock_volume) never permits a forced dismount. Classify a confirmed sharing conflict as Busy. Other errors retain their own code. Do not infer the blocker from a running process name.
+
+- Count automatic attempts within one idle period. For Busy, wait 60 seconds after attempt one and 300 seconds after attempt two. Stop after attempt three, display the blocker and notify once. Manual Retry performs one fully guarded attempt. A fresh period of observed work followed by the full quiet window resets the budget. Reopening the dashboard cannot reset it. Manual Off does not schedule its own retries.
+- If the owner already knows the affected regular file, optional diagnostics in the owner process may use [RmRegisterResources](https://learn.microsoft.com/en-us/windows/win32/api/restartmanager/nf-restartmanager-rmregisterresources) and [RmGetList](https://learn.microsoft.com/en-us/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist). Directory roots do not provide a whole-volume query. Show possible users of that file only, with an unknown fallback. Do not enumerate the disk to find a blocker, invoke shutdown, stop services or bypass permissions.
+- **G0 lab matrix.** Keep stock indexing, Defender and Explorer settings. Record Windows build, controller, background activity and independent motor observations. For baseline idle, Explorer displaying thumbnails, active indexing, an ordinary background scan when observed, and a deliberately held file, collect five supervised opportunities per condition on sacrificial hardware. Record first-attempt and bounded-retry successes, elapsed time, denied locks, retry counts, possible blocker or unknown, and recovery after release. Record an unavailable condition as untested. Do not induce unsafe activity to fill a row.
+- Require zero forced transitions, wrong targets or successful dismounts with a deliberately held incompatible handle. All five clean idle trials must park within budget and each controlled blocker must recover after release and a fresh attempt. Investigate stock background failures and document any unqualified combination before allowing automated parking. Report additional cycle counts separately from the release soak.
 
 ## Timing
 
@@ -105,10 +136,10 @@ The offline proof is an in-process capability, consumed once. It cannot be const
 
 1. Reject uncertainty, active jobs, unexpired holds and unknown counters. When activity resumes or a hold ends, start a fresh quiet period. Sample every 5 seconds on online managed disks only. Do not open a parked device to calculate its timer.
 2. Default to 30 quiet minutes. Allow disabled or integer 5–240 minutes. Default startup uses a full window. Explicit startup parking requires at least 2 quiet minutes. A system resume discards accumulated idle time. No changes to Windows global idle policy.
-3. At a manual Off request require confirmation before releasing a manual hold. Never override active work. A busy automatic attempt waits at least 60 seconds before reevaluation. Any actual I/O restarts the full idle period.
+3. At a manual Off request require confirmation before releasing a manual hold. Never override active work. Follow the [bounded retry budget](#contention). Any actual I/O restarts the full idle period.
 4. Serialize acquisitions with transitions. Reserve managed endpoints in ascending DiskId order. Release all on partial failure. Proposed lease lifetime is 60 seconds with renewal every 20 seconds. Loss of lease stops new work, checkpoints safely and requires fresh observations. A timeout alone never establishes safety.
 5. On recovery coalesce missed occurrences per schedule. Use one effective occurrence for a repeated local time and the next valid time for a DST gap. Missed windows never wake a drive automatically. File jobs require an available owner session. An explicit grant applies only to its job and named disks.
-6. Holds support 1 hour, 4 hours, tomorrow at 08:00 local time or until released. Reconcile persisted holds conservatively after wall-clock changes. A paused or crashed job cannot silently grant wake consent to its successor.
+6. Holds support 1 hour, 4 hours, 08:00 on the following local calendar date or until released. Monday at 02:00 and Monday at 22:00 both target Tuesday at 08:00. Resolve the deadline once in the selection time zone, save the resulting UTC instant and display the full date. Use the first valid instant after a gap and the first occurrence in a fold. Reconcile persisted holds conservatively after wall-clock changes. A paused or crashed job cannot silently grant wake consent to its successor.
 
 ## Health
 
@@ -125,14 +156,17 @@ The offline proof is an in-process capability, consumed once. It cannot be const
 
 | Migration owner | Tables and keys to provide |
 |---|---|
-| 05 with 06 | Machine 001. Owner, enrollment by DiskId, policy revision, request uniqueness by owner and RequestId, pending operation phase, event sequence and active reservation records |
-| 12 | Machine 002. Health samples by disk and observation, tests by disk and test ID, retained warning state |
-| 13 with 14 | Owner 001. Root and published generation, entry with raw relative UTF-16 components and file identity, coverage, normalized path, tags, saved queries and FTS index |
-| 16 | Owner 002. Runs and per-item receipts, unique stage identity, source and destination fingerprints, phase, verification digests and publication status |
-| 17 | Owner 003. Immutable content versions with unique receipt reference, accepted baseline pointer and separate verification history |
-| 19 | Owner 004. Schedule, occurrence uniqueness, retry, lease association and per-file checkpoints |
+| 05 | Machine 001. Owner, enrollment by DiskId, policy revision and approval state |
+| 06 | Machine 002. Request uniqueness by owner and RequestId, operation phases, persistent flag ownership, event sequence and recovery evidence |
+| 07 | Machine 003. Reservation and hold records. Reconcile stale reservations after restart |
+| 12 | Machine 004. Health samples, tests and retained warnings |
+| 13 | Owner 001. Root, generations, entries, raw relative UTF-16 components, file identity, coverage and publication pointer |
+| 14 | Owner 002. Normalized search keys, FTS, tags, saved queries and backfill for existing generations |
+| 16 | Owner 003. Per-item receipts, stage identity, source and destination fingerprints, phase, digests and publication status |
+| 17 | Owner 004. Immutable versions, unique receipt reference, accepted baseline and verification history |
+| 19 | Owner 005. Schedule, occurrence uniqueness, retry, lease association and per-file checkpoints |
 
-The earlier owner reserves the later consumer's required fields in each shared initial schema. After integration, append a new migration if a change is needed. Never rewrite a migration in use. Sequence additional versions through a single integrator.
+Each listed owner appends its own migration. The integrator reserves independent monotonically increasing numbers per store. The table assigns the initial sequence. Reconcile collisions before merging and never edit an integrated migration. Test fresh creation, upgrade from the previous version, interrupted migration and data preservation. A consumer must not require a future migration to pass its own tests.
 
 **Search semantics.** Normalize display search keys consistently, preserve exact original names separately, bind query text as literal terms and use a safe fallback for one- and two-character queries. Apply inclusive size ranges and half-open time ranges. Use a deterministic final tie-breaker of EntryId. Cursors include query identity and published generation. A changed generation requires a refresh. Return at most 100 results per page. Offline operations cannot call existence checks, shell icon or thumbnail extraction, hardware probes or the network.
 

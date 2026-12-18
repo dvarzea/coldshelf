@@ -7,6 +7,8 @@
 
 The first end-to-end demonstration uses one folder. On a spare drive, store a folder, wait for safe parking, search offline, retrieve one file and compare its content. A failed transfer, a missing disk or a busy application must leave an understandable path back to the data.
 
+**Release policy.** ColdShelf ships once the full planned product passes G0 through G5. An internal demonstration does not authorize a preview, limited v1 or partial release. Parallel development changes the order of work only. Verified copies, integrity, health history, tags, saved searches, duplicates, schedules, local backup and restore, accessibility and recovery all remain in scope.
+
 ## Decisions for review
 
 | Settled in discussion | Proposed for the first supported release |
@@ -43,7 +45,7 @@ The first end-to-end demonstration uses one folder. On a spare drive, store a fo
 | Jobs and activity | Queue, progress, pause/resume at safe boundaries, cancel, retry and reasons for deferral. Timeline of wakes, parking attempts, busy events, SMART checks and failures. |
 | Settings and recovery | Login behavior, notifications, storage usage, private data export/purge, local backup/restore, bundled notices and independent recovery instructions. |
 
-**Interaction rules.** Left-click opens the tray panel. Double-click opens the dashboard. Closing the window returns to the tray. Quit stops the user interface after resolving active file jobs. The service continues enforcing approved disk timers. A separate Pause automation action suspends those timers. Use a single state feed, keyboard-accessible controls, visible focus, screen-reader names, text beside colors, system light/dark mode and a layout tested at 100–200% scaling.
+**Interaction rules.** Left-click opens the tray panel immediately. Within a double-click sequence, ignore repeated clicks and keep the panel open. Open the dashboard through the panel’s Open ColdShelf action or the tray context menu. Keyboard activation opens the same panel. Closing the window returns to the tray. Quit stops the user interface after resolving active file jobs. The service continues enforcing approved disk timers. A separate Pause automation action suspends those timers. Use a single state feed, keyboard-accessible controls, visible focus, screen-reader names, text beside colors, system light/dark mode and a layout tested at 100–200% scaling.
 
 ### What the switch means
 
@@ -60,9 +62,9 @@ A last observation is historical. Never label an unobserved disk as sleeping or 
 
 ### Policy defaults
 
-- **Idle.** Sample Windows activity counters every 5 seconds for online managed disks only. Reads, writes, queue activity and completed jobs reset the timer. Missing or reset counters, resume from system sleep and service restart start a fresh observation period. An open handle can still block parking. Retry a busy automatic park after 60 seconds with a fresh safety check.
-- **Holds.** Offer 1 hour, 4 hours, until 08:00 next local day or until released. The timer starts anew after release. Explicit Off asks to end a manual hold. Ongoing transfers or tests remain protected.
-- **Startup.** Preserve a disk already parked by ColdShelf when hardware permits. Never bring a disk online just to restore a preference. Start normal idle timing for eligible online disks. Offer a separate opt-in Park after startup setting, subject to the same full safety checks and a 2-minute quiet period. Never change the global Windows power plan. An existing AC timeout of 20 minutes may put the motor to sleep before the app hides F:.
+- **Idle.** Sample Windows activity counters every 5 seconds for online managed disks only. Reads, writes, queue activity and completed jobs reset the timer. Missing or reset counters, resume from system sleep and service restart start a fresh observation period. An open handle can still block parking. After a busy lock failure, retry at most twice, after 60 and then 300 seconds. A third failure leaves the disk online with a visible blocker. Resume on explicit Retry or a new activity and idle cycle. See [contention rules](CONTRACTS.md#contention).
+- **Holds.** Offer 1 hour, 4 hours, until 08:00 on the next local calendar date (a Monday 02:00 selection ends Tuesday 08:00) or until released. The timer starts anew after release. Explicit Off asks to end a manual hold. Ongoing transfers or tests remain protected.
+- **Startup.** Persist the Windows offline flag across reboot on supported disks. Clear it persistently on successful activation. Windows access can remain hidden while firmware spins the drive up. Treat motor status as unknown after reboot. Show the persistence and recovery consequences before enrollment. Never bring a disk online just to restore a preference. Start normal idle timing for eligible online disks. Offer a separate opt-in Park after startup setting, subject to the same full safety checks and a 2-minute quiet period. Never change the global Windows power plan. An existing AC timeout of 20 minutes may put the motor to sleep before the app hides F:.
 - **Health.** Collect a snapshot after activation and at most every 15 minutes during observed use if supported. Skip near-idle drives. Suspend periodic checks if monitoring keeps a drive awake. No background smartd daemon. Display last observation time, drive-specific warnings and any user-configured temperature limit.
 - **Maintenance.** Offer manual or recurring catalogue, verification and SMART short/extended jobs. Schedules are opt-in. Default to the next user activation, coalesce missed runs, and require separate per-job permission to wake a drive. No simultaneous intensive jobs on one disk. No surprise wake after a missed schedule.
 - **Privacy.** Local operation without telemetry. Catalogue filenames may expose sensitive information while a drive sleeps. Make indexing optional, support folder exclusions, restrict local files to the owner, omit paths from routine logs and warn before exporting. A local catalogue is readable by someone with sufficient access to the PC.
@@ -77,7 +79,11 @@ A last observation is historical. Never label an unobserved disk as sleeping or 
 | SQLite on the system drive | Separate machine policy and owner catalogue databases, versioned migrations and consistent backups | Require any managed volume to start, search or recover |
 | Unmodified smartctl | Structured reports and explicit supported self-tests, invoked on demand by the service | Run continuously, select its target from untrusted input or control enrollment |
 
-Use a local named pipe with an explicit access list, owner identity verification, versioned bounded messages and request IDs. Require administrator approval to enroll hardware or change the authorized owner. Use per-disk serialized operations and a distinct short-lived lock for each user job. A disconnected UI must not strand a disk in the middle of an operation.
+Use a local named pipe with an explicit access list, owner identity verification, versioned bounded messages and request IDs. Require a [UAC-elevated approval helper and service-side verification](CONTRACTS.md#administrator-approval) to enroll hardware or change the authorized owner. Keep routine actions in the standard-user app. Use per-disk serialized operations and a distinct short-lived lock for each user job. A disconnected UI must not strand a disk in the middle of an operation.
+
+### When Windows is busy
+
+Keep the disk online while a file is open or an exclusive lock fails. Show the next retry time and one notification when automatic retries stop. Suggest closing open files and Explorer windows. Explain at enrollment that optional per-folder indexing exclusions may reduce background activity and also reduce Windows Search coverage. Never change indexing, disable antivirus or terminate processes automatically. For a known open file, offer best-effort app identification. Show “Windows could not identify the blocker” when the evidence is insufficient.
 
 ### Safe parking and activation
 
@@ -98,23 +104,23 @@ Use a local named pipe with an explicit access list, owner identity verification
 
 ## Release gates
 
-Each gate ends in a demonstration and a written pass/fail record. The numbering maps to the [engineering checklist](DEVELOPMENT_PLAN.md). Estimates are planning ranges for one experienced full-time Windows developer with test equipment available.
+Each gate ends in a demonstration and a written pass/fail record. The numbering maps to the [engineering checklist](DEVELOPMENT_PLAN.md). The gates define acceptance criteria. CS-13 and the CS-14 search engine can run beside the Windows work once CS-01 is integrated. CS-15 joins the branches and validates real lease behavior before live scanning.
 
-| Gate | Engineering tasks | Demonstration | Estimated effort |
-|---|---|---|---|
-| G0 · Feasibility | 01–04 | Simulator and lab rig prove identity rules, contention handling, offline/online recovery and hardware standby limits | 1–2 weeks |
-| G1 · Safe controller | 05–10 | Enroll a spare HDD, control it from the tray, exercise idle/hold behavior, recover after a crash | 3–5 weeks |
-| G2 · Health | 11–12 | Bundled tool, live and cached SMART readings, self-tests and no polling of parked hardware | 1–2 weeks |
-| G3 · Offline library | 13–15 | Index, unplug the test disk and browse/search one million synthetic entries without device access | 2–3 weeks |
-| G4 · Verified archives | 16–19 | Store and retrieve a folder, detect altered content, handle interruptions, review duplicates and schedule checks | 3–5 weeks |
-| G5 · Release candidate | 20–23 | Safe migration, recovery, accessible UI, license-complete installer, hardware soak and rollback | 2–3 weeks |
+| Gate | Engineering tasks | Demonstration |
+|---|---|---|
+| G0 · Feasibility | 01–04 | Simulator and lab rig prove identity rules, persistent offline/online recovery, stock Windows contention behavior and hardware standby limits |
+| G1 · Safe controller | 05–10 | Enroll a spare HDD, control it from the tray, exercise idle/hold behavior, recover after a crash |
+| G2 · Health | 11–12 | Bundled tool, live and cached SMART readings, self-tests and no polling of parked hardware |
+| G3 · Offline library | 13–15 | Index, unplug the test disk and browse/search one million synthetic entries without device access |
+| G4 · Verified archives | 16–19 | Store and retrieve a folder, detect altered content, handle interruptions, review duplicates and schedule checks |
+| G5 · Release candidate | 20–23 | Safe migration, recovery, accessible UI, license-complete installer, hardware soak and rollback |
 
-**Total planning range of 12–20 developer-weeks.** Re-estimate after G0. This excludes hardware procurement, external legal review, signing delays and expanded controller support. The first useful controller is G1. The release target includes all six gates.
+**Estimate checkpoint after G0.** Retire the preliminary 12–20 developer-week range. It lacked measurements for service authorization, journal recovery, controller behavior, UI integration and release qualification. Before forecasting, use actual simulator and lab effort, measured contention and rework, and a fresh breakdown of the remaining briefs. Estimate implementation, tests, integration, review and hardware time separately. Record staffing, dependencies, blocked time and confidence ranges for both effort and elapsed time. If G0 is incomplete, report the missing evidence and leave the delivery date open.
 
 ### Acceptance thresholds
 
 - Zero wrong-disk mutations, forced dismounts, silent overwrites, lost confirmed files or background wakes attributable to ColdShelf during the supported hardware test suite.
-- Run a 24-hour parked soak plus 20 controlled park/activate cycles on expendable test hardware. Record controller, driver, tool version, activity trace and independent power observations. Separate firmware and third-party wakes from app actions.
+- Pass the [stock Windows contention matrix](CONTRACTS.md#contention) and recovery across restart first. Run a 24-hour parked soak plus 20 controlled park/activate cycles on expendable test hardware. Record controller, driver, tool version, activity trace and independent power observations. Separate firmware and third-party wakes from app actions.
 - Proposed performance targets on a documented Windows 11 PC with 16 GB RAM and an NVMe system drive: cached tray response within 300 ms, first 100 warm search results within 500 ms at p95 across 100 representative queries on one million entries, background service below 1% average CPU over 15 idle minutes. Measure separately from webview memory and active jobs.
 - Release only after successful install, upgrade, rollback and uninstall on clean and previously installed Windows systems. Every supported workflow must work offline after installation. No unresolved data-loss, access-control or wrong-disk defects.
 
@@ -130,10 +136,10 @@ Each gate ends in a demonstration and a written pass/fail record. The numbering 
 
 ## Recovery
 
-- **App unavailable.** Provide a signed independent recovery command with a read-only list and an administrator-confirmed bring-online action. Include a printed fallback using Windows Disk Management, identifying the physical drive by model, size and layout. Never initialize or format a disk to recover access.
+- **App unavailable.** Build the independent recovery command in CS-06 and require release signing in CS-22. Provide it with a read-only list and an administrator-confirmed bring-online action. Include a printed fallback using Windows Disk Management, identifying the physical drive by model, size and layout. Never initialize or format a disk to recover access.
 - **Unexpected restart.** Reconcile pending operations against observed state. Do not replay a queued power command blindly. Preserve partial copies and previous catalogue generations. Present interrupted work for review.
-- **Remove a disk.** Stop new jobs, resolve running jobs, offer to bring it online, then explicitly retain or purge local metadata. Do not change archived content. Missing drives can be forgotten with recovery instructions retained.
-- **Uninstall.** Show all managed states. Default to restoring access for confirmed present disks with user approval, disclose missing or blocked drives, and offer to export the private catalogue first. Do not silently leave a managed disk inaccessible.
+- **Remove a disk.** Stop new jobs, resolve running jobs and offer to clear ColdShelf’s persistent offline flag with confirmation. Verify restored access or record the user’s explicit decision to leave it offline, then choose whether to retain or purge local metadata. Do not change archived content. Missing drives can be forgotten with recovery instructions retained.
+- **Uninstall.** Show all managed states. Default to restoring access for confirmed present disks with user approval, disclose missing or blocked drives, and offer to export the private catalogue first. If access cannot be restored, pause normal uninstall and offer retry or explicit acknowledgement with a durable recovery guide. Never bring a disk online solely because it is offline. Verify ColdShelf ownership and target identity first.
 - **Suspected failure.** Pause intensive reads when the drive reports failure or repeated I/O errors. Recommend securing another copy first. A self-test, checksum or offline switch cannot recover lost data.
 
 ## Boundaries for version 1

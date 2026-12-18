@@ -1,6 +1,6 @@
 # ColdShelf agent handoff
 
-**First assignment → [CS-01](DEVELOPMENT_PLAN.md#cs-01)** on a checkout containing this guide. The repository currently contains documentation and the Apache-2.0 license. There is no runnable ColdShelf app, dependency lockfile, release artifact or qualified hardware yet. The initial local planning branch is `docs/coldshelf-plan`. If this guide has since been integrated elsewhere, use that integrated revision.
+**First assignment → [CS-01](DEVELOPMENT_PLAN.md#cs-01)** on a checkout containing this guide. The repository currently contains documentation and the Apache-2.0 license. There is no runnable ColdShelf app, dependency lockfile, release artifact or qualified hardware yet. The planning branch is `docs/coldshelf-plan`. If this guide has since been integrated elsewhere, use that integrated revision.
 
 [Task index](#task-index) · [Assignment prompt](#assignment-prompt) · [Contracts](CONTRACTS.md) · [Return template](#return-template) · [Roadmap](ROADMAP.md)
 
@@ -37,9 +37,9 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | [CS-10](DEVELOPMENT_PLAN.md#cs-10) | G1 | Integration | 09 | Validate the complete controller |
 | [CS-11](DEVELOPMENT_PLAN.md#cs-11) | G2 | Health | 06 | Bundle and isolate smartctl |
 | [CS-12](DEVELOPMENT_PLAN.md#cs-12) | G2 | Health | 07, 08, 11 | Report health without waking disks |
-| [CS-13](DEVELOPMENT_PLAN.md#cs-13) | G3 | Library | 07 | Publish a reliable offline catalogue |
-| [CS-14](DEVELOPMENT_PLAN.md#cs-14) | G3 | Library | 08, 13 | Search all catalogues without disk access |
-| [CS-15](DEVELOPMENT_PLAN.md#cs-15) | G3 | Library | 14 | Resolve an offline result safely |
+| [CS-13](DEVELOPMENT_PLAN.md#cs-13) | G3 | Library | 01 | Publish a reliable offline catalogue |
+| [CS-14](DEVELOPMENT_PLAN.md#cs-14) | G3 | Library | 13 | Search all catalogues without disk access |
+| [CS-15](DEVELOPMENT_PLAN.md#cs-15) | G3 | Library | 07, 08, 14 | Integrate the catalogue, leases and safe live selection |
 | [CS-16](DEVELOPMENT_PLAN.md#cs-16) | G4 | Archive | 15 | Archive and retrieve ordinary files safely |
 | [CS-17](DEVELOPMENT_PLAN.md#cs-17) | G4 | Archive | 16 | Version baselines and verify files |
 | [CS-18](DEVELOPMENT_PLAN.md#cs-18) | G4 | Library | 17 | Find duplicate content offline |
@@ -51,25 +51,27 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 
 ### Work that can overlap
 
-- **First** complete 01 and review its fixture API. Then 02 establishes identity. Once 02 lands, 03 → 04 and 05 can run concurrently. Task 08 can start against 05 fixtures while 06 waits for 04.
-- **Controller and health** start 07 and 11 after 06. Once 07 and 08 land, 09 → 10 and 13 → 14 → 15 can proceed independently. Task 12 also needs 11.
+- **First** complete 01, including the pure lease trait and test issuer. Assign 02 and 13 as soon as the shared API lands. Each uses its own crate and a separate checkout.
+- **Library** run 13 → 14 on synthetic directories and the fake lease. No Windows service, desktop, npm or hardware approval is required for either. Task 15 joins the search API from 14, the service reservation from 07 and the desktop shell from 08. It owns the catalogue UI, renewal guard and approved live selection.
+- **Windows and service** after 02, run 03 → 04 alongside 05. Task 08 uses protocol fixtures from 05. Task 06 requires 04 and 05. Software proofs and simulated capabilities permit dependent code to proceed while hardware evidence stays pending.
+- **Controller and health** start 07 and 11 after 06. Once 07 and 08 land, 09 → 10 can proceed independently from catalogue integration. Task 12 also needs 11.
 - **Archive** continue 16 → 17, then split 18 and 19 once each has its listed inputs. The scheduler requires 12. Integrate both before 20.
-- **Release** combine 10 and 20 before 21 → 22 → 23. Implementation may proceed on simulated inputs while hardware checks remain open. No live support claim follows from simulation.
+- **Release** combine 10 and 20 before 21 → 22 → 23. Implementation may proceed on simulated inputs while hardware checks remain open. The first release requires **all six gates** and CS-23 evidence. No preview release, reduced scope or live support claim follows from an intermediate milestone. Re-estimate after G0 using measured effort and test results.
 
 ### Avoid overlapping edits
 
 | Shared resource | First owner | Integration rule |
 |---|---|---|
-| Cargo workspace, npm workspaces, CI and fixtures | 01 | Task branches add their own member and dependencies. Integrator regenerates lockfiles with the pinned tools after combining dependency changes |
+| Cargo workspace, Rust CI and fixtures | 01 | Task branches add their own member and dependencies. Integrator regenerates lockfiles with the pinned tools after combining dependency changes |
 | Core model and protocol projections | 01 and 05 | Announce schema or enum changes with updated fixtures and producer/consumer tests. Never copy a private alternate protocol into the desktop |
 | Service startup, actor registration and commands | 05 and 06 | Later tasks add one module at a time. Coordinate edits to startup and request dispatch. Keep policy, health and job implementation out of the transport |
-| Desktop routes and global state | 08 | Feature owners own their view and tests. Integrate shared navigation and state registration serially |
+| npm workspace, desktop CI, routes and global state | 08 | Feature owners own their view and tests. Integrate shared navigation and state registration serially |
 | SQLite migrations | 05 and 13 | Respect [migration ownership](CONTRACTS.md#library). Allocate unique numbers before a concurrent schema change. Preserve prior migration bytes |
 | Installer and release evidence | 22 and 23 | Reject mismatched artifacts. The exact candidate under review must match the checks and evidence |
 
 ## Workstation and first checks
 
-Use a Windows 11 x64 development machine. Confirm Git, Rust stable with the MSVC x64 target, compiler/linker and Windows SDK, Node, npm and PowerShell 7. Check WebView2 before native desktop testing. Record actual working versions in CS-01. Tool availability is unverified until the assigned agent checks it. Prefer project-local tooling and report any required system installation.
+Use a Windows 11 x64 development machine. For CS-01 record Git, Rust stable with the MSVC x64 target, compiler/linker and Windows SDK. CS-08 adds Node, npm, the frontend lockfile and WebView2 checks. Check PowerShell 7 before packaging. Tool availability is unverified until the assigned agent checks it. Prefer project-local tooling and report any required system installation.
 
 ```powershell
 git status --short --branch
@@ -77,8 +79,10 @@ git rev-parse HEAD
 git --version
 rustc -Vv
 cargo -V
+# CS-08 onward
 node --version
 npm --version
+# CS-22 onward
 pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
 ```
 
@@ -120,6 +124,6 @@ Next           unlocked IDs, blockers and next concrete action
 
 Use the simulator by default. Windows API experiments require a separately agreed test environment. Physical transitions need an explicitly approved disposable drive and a verified recovery route. Ordinary test commands must never enumerate or mutate the developer's physical disks. An example letter such as F: is a synthetic label. Do not run any legacy drive-toggle script as part of this plan.
 
-- Tasks 03 and 04 require actual hardware evidence before enabling real parking. Task 10 requires the two-disk controller and independent recovery demonstration.
-- Tasks 12, 14 and 19 demonstrate non-waking health, offline catalogue behavior and archive round trips. Task 21 includes manual accessibility checks. Task 22 requires isolated installer VMs.
+- Tasks 03 and 04 require the [stock Windows contention matrix](CONTRACTS.md#contention), [persistent flag recovery](CONTRACTS.md#persistence-and-ownership) and independent motor evidence before enabling real parking. Task 10 requires the two-disk controller and independent recovery demonstration.
+- Tasks 12, 15 and 19 demonstrate non-waking health, offline catalogue behavior and archive round trips. Task 21 includes manual accessibility checks. Task 22 requires isolated installer VMs, UAC approval tests, persistent access restoration and production signature verification.
 - Task 23 checks the exact candidate against the [acceptance thresholds](ROADMAP.md#acceptance-thresholds). If any required evidence is missing, return a hold recommendation with the missing items.

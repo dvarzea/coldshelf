@@ -17,7 +17,7 @@
 - Windows 11 x64, one owner, one conventional NTFS data volume per supported SATA HDD. All product scope exclusions apply.
 - No changes to the system power plan. No forced dismount, automatic enrollment, automatic repair, source deletion, overwrite or privileged user-file operations.
 - Enrolled persistent IDs only. Resolve and verify at point of use. No real device writes in normal test runs. All IDs, model strings and drive letters in tests must be synthetic fixtures. Never exercise destructive failure cases on the user's archive.
-- Defaults are 30 minutes idle, 5-second samples, retry busy in 60 seconds, 15-minute minimum SMART interval during use, no unattended scheduled wakes. The product spec holds the full policy.
+- Defaults are 30 minutes idle, 5-second samples, at most three automatic attempts per quiet period (retry after 60 then 300 seconds), 15-minute minimum SMART interval during use, no unattended scheduled wakes. The product spec holds the full policy.
 - No live file access during offline browsing. Only explicit user actions or separately authorized jobs may wake managed disks. No telemetry or remote UI.
 - Keep service data under protected ProgramData and owner data under LocalAppData on an always-available system volume. Block setup if either would reside on a managed disk.
 - Each task has one acceptance suite. First demonstrate the specified failure, then make it pass. Commit only tracked deliverables, never real hardware identifiers, user files, secrets or generated binaries.
@@ -45,7 +45,7 @@ All paths below are relative to the repository root. The task file lists assign 
 | `crates/library/` | Owner-only SQLite store, offline search, archive copies, checksums and job checkpoints |
 | `apps/desktop/src-tauri/` | Standard-user service client, local library worker and native tray lifecycle |
 | `apps/desktop/src/` | Svelte views and shared state. Render no untrusted HTML |
-| `tools/{lab,recovery}/` | Separate opt-in lab harness and signed administrator recovery utility. Never ship the lab harness |
+| `tools/{lab,recovery,approval}/` | Separate opt-in lab harness, administrator recovery utility and approval helper. CS-22 signs production tools. Never ship the lab harness |
 | `packaging/`, `qa/`, `docs/` | Installer, dependency manifests, synthetic fixtures, acceptance evidence and recovery guide |
 
 **Shared types.** Use opaque UUIDs for DiskId, JobId, EntryId and RequestId. The Rust package at `apps/desktop/src-tauri` is `cs-desktop`. DiskId keys an enrollment record. It is never a disk number. Store a fingerprint of a unique hardware identifier, model, serial, bus, capacity, partition layout and volume identity. Unknown or conflicting evidence blocks changes. Preserve original Windows path components as UTF-16 bytes and derive separate normalized search text. Times in reports use UTC. In-session deadlines use a monotonic clock.
@@ -54,11 +54,11 @@ All paths below are relative to the repository root. The task file lists assign 
 
 **Storage contract.** Machine tables hold owners, enrollments, policies, operations, device events, health samples and test jobs. The owner database holds disks, scan generations, entries, FTS index, tags, saved queries, file versions, hashes, copy manifests, job runs and schedules. Use foreign keys, transactional migrations, a single writer per store and consistent backup snapshots. Keep hash history until explicit purge. Default ordinary event retention is 90 days and health history is 365 days. Never expire pending recovery records. These retention periods are proposals.
 
-**Build conventions.** Root Cargo workspace packages use the prefix `cs-`. Set up the npm workspace with `apps/desktop` as its UI package. Each Rust suite named below is a standalone integration-test target. Add each new crate's manifest, module exports, tests and workspace registration with its first task. Update lockfiles whenever dependencies change. The assertion lines below are test specifications, not implementation code. Live gates require separate lab authorization, a disposable identified disk and documented preconditions. If hardware is unavailable, report the gate as unverified.
+**Build conventions.** Root Cargo workspace packages use the prefix `cs-`. In CS-08 set up the npm workspace with `apps/desktop` as its UI package. Each Rust suite named below is a standalone integration-test target. Add each new crate's manifest, module exports, tests and workspace registration with its first task. Update lockfiles whenever dependencies change. The assertion lines below are test specifications, not implementation code. Live gates require separate lab authorization, a disposable identified disk and documented preconditions. If hardware is unavailable, report the gate as unverified.
 
 ## Work order
 
-The [assignment index](HANDOFF.md#task-index) and the prerequisite links below give the direct software dependencies. Each ID denotes one independently reviewable change. G0 through G5 are product acceptance gates. Development with simulated hardware may overlap. No live parking, hardware qualification or external release is implied by a software review.
+The [assignment index](HANDOFF.md#task-index) and the prerequisite links below give the direct software dependencies. Each ID denotes one independently reviewable change. G0 through G5 are product acceptance gates. Development with simulated hardware may overlap. No live parking, hardware qualification or external release is implied by a software review. All six gates are required before the first release. No staged public releases are planned.
 
 Each brief has a primary owner, upstream requirements, a shared contract, an acceptance suite, a checklist and a return artifact. Include the named integration cases in the failing tests before implementing them. For cross-layer work run the [regression checks](HANDOFF.md#workstation-and-first-checks) on both sides. Carry a separate lab status in the [return template](HANDOFF.md#return-template).
 
@@ -72,23 +72,24 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** None. Start here.  ·  [Shared contract](CONTRACTS.md#identity)
 
-**Files**  `Cargo.toml`, `Cargo.lock`, `.gitignore`, `.node-version`, `docs/setup.md`, `crates/core/{Cargo.toml,src/lib.rs}`, `package-lock.json`, `rust-toolchain.toml`, `package.json`, `apps/desktop/package.json`, `crates/core/src/{model,simulator}.rs`, `qa/fixtures/devices.json`, `.github/workflows/check.yml`<br>
+**Files**  `Cargo.toml`, `Cargo.lock`, `.gitignore`, `docs/setup.md`, `crates/core/{Cargo.toml,src/lib.rs,src/lease.rs}`, `rust-toolchain.toml`, `crates/core/src/{model,simulator}.rs`, `qa/fixtures/devices.json`, `.github/workflows/check.yml`<br>
 **Acceptance suite**  `crates/core/tests/simulator.rs`<br>
 **Contract**  `Spec state contract → SimRig::new(Fixture) and SimRig::advance(Duration) -> Vec<Event>`
 
 - [ ] Specify `no_hardware_by_default` in the acceptance suite. Advance the fake clock 30 minutes. Assert zero host device opens and identical event sequences for the same fixture.
 - [ ] **Integration case.** Advance 1,800 seconds in one step and again in 360 five-second steps. Require matching ordered sample times and disk IDs, no wall-clock waits and zero host calls. Test the detector with a deliberately attempted fake host open.
 - [ ] Run `cargo test -p cs-core --test simulator` and confirm the missing behavior causes the expected failure.
-- [ ] Document the tested Windows prerequisites, pinned tool versions, clean build and simulator command in `docs/setup.md`. Commit both root lockfiles.
+- [ ] Document the tested Windows prerequisites, pinned tool versions, clean build and simulator command in `docs/setup.md`. Include `Cargo.lock` alongside the Rust workspace. CS-08 owns the Node toolchain and npm lockfile.
 - [ ] Model two independent fake disks and a fake clock. Build a scripted fault queue keyed by device, operation and call count. Trace every attempted device operation, including rejected opens. Instantiate no Windows adapter in default tests.
-- [ ] Pin the stable Rust and Node toolchains, configure locked Windows CI and define the shared types, fake storage, clock and event recorder.
+- [ ] Define the [lease interface](CONTRACTS.md#lease-interface) and a test-only fake. Assert revocation, expiry and disconnection without Windows dependencies.
+- [ ] Pin the stable Rust toolchain, configure locked Rust CI and define the shared types, fake storage, clock and event recorder.
 - [ ] Seed online, offline, busy, absent, protected and duplicate samples.
 - [ ] Rerun `cargo test -p cs-core --test simulator` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g0: establish a safe simulator`.
 
-**Return the tools and fixtures.** Export fixture loading, a deterministic clock, snapshots and a trace assertion helper from `cs-core`. Prove a clean Windows checkout can run the simulator with the lockfile. The default simulator must run without an installed service.
+**Return the tools and fixtures.** Export fixture loading, a deterministic clock, the lease trait and test issuer, snapshots and a trace assertion helper from `cs-core`. Prove a clean Windows checkout can run the simulator with the lockfile. The default simulator must run without an installed service.
 
-**Consumers** [CS-02](#cs-02) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-02](#cs-02), [CS-13](#cs-13) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-02
 
@@ -107,7 +108,6 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Split read-only inventory collection from pure classification. Return a candidate token only after deduplicating by physical evidence. Every denial carries a stable code and user-readable explanation.
 - [ ] Map volume extents, mount folders, recovery location, paging, dump and boot roles to physical disks.
 - [ ] Cross-check hardware IDs, volume GUID and layout.
-- [ ] Return an explicit reason for every exclusion.
 - [ ] Scan only on an explicit discovery action.
 - [ ] Rerun `cargo test -p cs-win --test eligibility` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g0: identify eligible hardware without enrolling it`.
@@ -131,13 +131,10 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Run `cargo test -p cs-win --test transition` and confirm the missing behavior causes the expected failure.
 - [ ] Define a single owner of volume and disk handles. Acquire locks in deterministic volume order. Unwind in reverse order on every early return. A verification failure after the offline request is an uncertain outcome.
 - [ ] Implement the reverse online path for recovery in the lab adapter before testing any real offline operation. Trace flush, lock, last identity check, attribute change, observed access and release independently.
-- [ ] Build a lab-only adapter with a dry-run default.
-- [ ] Flush, take exclusive locks, revalidate the handle, set only the offline attribute and verify before release.
-- [ ] Record Windows API status on failure.
-- [ ] Include the reverse transition in the separately authorized disposable-media test.
-- [ ] Never fall back to force.
+- [ ] Default to dry-run. Under retained locks set only the offline attribute with `Persist = TRUE`. Verify before release and record the precise Windows status on failure. Never force a dismount.
+- [ ] Test restart persistence for Park and Activate and classify unknown outcomes under the [ownership rules](CONTRACTS.md#persistence-and-ownership).
 - [ ] Rerun `cargo test -p cs-win --test transition` and require all cases to pass.
-- [ ] **Separate validation.** On disposable media test an open file, writer, mount race and clean cycle. Determine whether the lock can remain held through the transition. A failed sequence blocks support for this stack.
+- [ ] **Separate validation.** On disposable media test an open file, writer, mount race and clean cycle. Determine whether the lock can remain held through the transition. A failed sequence blocks support for this stack. Run the [stock Windows contention matrix](CONTRACTS.md#contention) and report success rates, timings and unknown blockers in `qa/lock-matrix.md`.
 - [ ] Review the scoped diff and commit as `g0: prove a safe windows offline transition`.
 
 **Return the guarded offline transaction.** Expose an offline proof tied to the verified device and current operation. Supply a dry-run trace plus an unfilled lab matrix until qualified. Task 04 must be able to consume the proof without opening a different device.
@@ -150,7 +147,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-03](#cs-03)  ·  [Shared contract](CONTRACTS.md#power)
 
-**Files**  `crates/win/src/{standby,activate,capabilities}.rs`, `tools/lab/src/power.rs`, `qa/power-matrix.md`<br>
+**Files**  `crates/win/src/{standby,activate,capabilities}.rs`, `tools/lab/src/power.rs`, `qa/power-matrix.md`, `docs/estimate-review.md`<br>
 **Acceptance suite**  `crates/win/tests/power.rs`<br>
 **Contract**  `VerifiedDevice and Access → park_motor(OfflineDevice) -> MotorObservation and activate(VerifiedDevice) -> Result<Access>`
 
@@ -162,13 +159,13 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Evaluate native ATA standby and check-power-mode support with a bounded timeout.
 - [ ] Use the same verified handle where possible.
 - [ ] Record whether the check wakes the disk.
-- [ ] Support recovery online even when standby failed.
+- [ ] Support recovery online even when standby failed. Clear the offline bit persistently on activation. Test reboot after both transitions with independent motor observation, no service replay and a lost mount letter.
 - [ ] Never alter firmware settings.
 - [ ] Rerun `cargo test -p cs-win --test power` and require all cases to pass.
 - [ ] **Separate validation.** On an expendable SATA HDD, compare independent power evidence with observed states during park, wake, reboot and resume. Document unsupported controllers. No automatic parking until G0 passes. Use observed capability results to disable unsupported functions and show the reason in the UI.
 - [ ] Review the scoped diff and commit as `g0: qualify sata standby and wake`.
 
-**Return the capability and recovery results.** Publish one result per capability and controller tuple with evidence provenance. Provide a simulated success path and an unsupported path to the service. Real automatic parking remains disabled pending G0 lab evidence.
+**Return the capability and recovery results.** Publish one result per capability and controller tuple with evidence provenance. Provide a simulated success path and an unsupported path to the service. Real automatic parking remains disabled pending G0 lab evidence. At G0 close, document a [fresh estimate](ROADMAP.md#release-gates) with its evidence and assumptions in `docs/estimate-review.md`. If blocked, record the missing evidence instead of a date.
 
 **Consumers** [CS-06](#cs-06) · [Assignment index](HANDOFF.md#task-index)
 
@@ -180,7 +177,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-02](#cs-02)  ·  [Shared contract](CONTRACTS.md#messages)
 
-**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
+**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/`, `tools/approval/src/main.rs`, `crates/service/src/approval.rs`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
 **Acceptance suite**  `crates/service/tests/authorization.rs`<br>
 **Contract**  `Eligibility and Snapshot → handle(VerifiedCaller, Request) -> Reply`
 
@@ -188,10 +185,10 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] **Integration case.** Exercise partial reads, multiple frames, replay, invalid versions, a different local account, a forged owner field, token reuse and a disconnected caller. Assert the simulated device trace is unchanged after rejection.
 - [ ] Run `cargo test -p cs-service --test authorization` and confirm the missing behavior causes the expected failure.
 - [ ] Own the v1 envelope, `qa/fixtures/protocol/`, machine migration 001 and the local client codec used by the desktop. Define positive and denial fixtures before wiring OS transport.
-- [ ] Separate interactive admin enrollment from normal owner actions. Derive the caller from the connection, verify the expected server and expire a single-use approval after 60 seconds or a topology change. Do not pass an elevation token into the webview.
+- [ ] Implement the [UAC helper and service verification](CONTRACTS.md#administrator-approval). Test owner and approving administrator with different credentials in one interactive session. Reject a different session, a non-elevated caller, canceled UAC, expired challenge, changed owner request and replay.
 - [ ] Create a restricted local-only named pipe, verify both endpoints and caller identity, cap messages at 64 KiB, use protocol version 1 and fixed operation enums.
 - [ ] Initialize a protected machine store through a configurable path. Use an isolated temporary database in tests.
-- [ ] Bind admin-approved enrollment tokens to the intended owner and current hardware, with no automatic mutation.
+- [ ] Commit only the approved enrollment or owner binding. Assert no drive state change, no elevated UI and no webview access to approval secrets.
 - [ ] Rerun `cargo test -p cs-service --test authorization` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: secure the windows service boundary`.
 
@@ -205,7 +202,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-04](#cs-04), [CS-05](#cs-05)  ·  [Shared contract](CONTRACTS.md#messages)
 
-**Files**  `crates/service/src/{actor,journal,reconcile}.rs`, `tools/recovery/src/main.rs`<br>
+**Files**  `crates/service/migrations/002_journal.sql`, `crates/service/src/{actor,journal,reconcile}.rs`, `tools/recovery/src/main.rs`<br>
 **Acceptance suite**  `crates/service/tests/reconciliation.rs`<br>
 **Contract**  `Request, lock_all, set_offline, park_motor and activate → apply(DiskId, Intent, Revision, RequestId) -> Result<Snapshot>`
 
@@ -215,7 +212,7 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Create one mailbox per enrollment. Require request deduplication and revision comparison inside the serialized critical section. Persist a pending record before any device mutation.
 - [ ] Implement the power sequence in the shared contract. Model failure before and after each durable write. A timeout is a reason to inspect observed access before deciding whether recovery is necessary.
 - [ ] Record intent durably, execute one operation per disk, recheck identity at mutation, publish observed outcomes and reconcile on startup, removal and service loss.
-- [ ] Add a read-only recovery list and a separately confirmed, identity-checked administrator online action.
+- [ ] Add a read-only recovery list and a separately confirmed, identity-checked administrator online action. Build an unsigned development utility here. CS-22 signs and verifies it for distribution. Test prior offline state, stale ownership and a crash after a persistent flag write.
 - [ ] Stop before mutation if journal persistence fails.
 - [ ] Rerun `cargo test -p cs-service --test reconciliation` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: serialize disk control and recover crashes`.
@@ -230,26 +227,26 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-06](#cs-06)  ·  [Shared contract](CONTRACTS.md#timing)
 
-**Files**  `crates/core/src/idle.rs`, `crates/service/tests/idle.rs`, `crates/service/src/{counters,timers,leases}.rs`<br>
-**Acceptance suite**  `crates/core/tests/idle.rs`<br>
+**Files**  `crates/core/src/idle.rs`, `crates/core/tests/idle.rs`, `crates/service/tests/idle.rs`, `crates/service/migrations/003_reservations.sql`, `crates/service/src/{counters,timers,leases}.rs`<br>
+**Acceptance suite**  `crates/core/tests/idle.rs` and `crates/service/tests/idle.rs`<br>
 **Contract**  `Snapshot and Sample → evaluate_idle(Policy, Sample, Holds, Clock) -> Decision`
 
-- [ ] Specify `busy_at_deadline` in the acceptance suite. No park at 29:59. Eligible at 30:00 with clean observations. Activity at 29:59 resets the clock. A late blocker defers by 60 seconds. Missing samples, resume, a hold or active job cannot trigger parking.
+- [ ] Specify `busy_at_deadline` in the acceptance suite. No park at 29:59. Eligible at 30:00 with clean observations. Activity at 29:59 resets the clock. A busy lock at 30:00 permits retries at 31:00 and 36:00 only, assuming no intervening activity. Assert no fourth attempt or notification loop over 24 idle hours. Missing samples, resume, a hold or active job cannot trigger parking.
 - [ ] **Integration case.** Race job acquisition with a park request. An accepted lease blocks the operation and an accepted park rejects the lease. Expiration never permits an immediate forced park.
-- [ ] Run `cargo test -p cs-core --test idle` and confirm the missing behavior causes the expected failure.
+- [ ] Run `cargo test -p cs-core --test idle` and `cargo test -p cs-service --test idle` and confirm the missing behavior causes the expected failure.
 - [ ] Implement pure decisions with clock injection first, then connect counters and lease ownership. Keep the 5-second sampler online-only. Start a full quiet window after a hold, missed interval or lost client.
-- [ ] Test 5, 30 and 240 minutes, disabled mode, 2-minute startup opt-in, 60-second busy retry, next-local-day holds, missing counters and long suspend. Use exact boundary values rather than sleeping in tests.
+- [ ] Test 5, 30 and 240 minutes, disabled mode, 2-minute startup opt-in, [bounded retry](CONTRACTS.md#contention), a hold set Monday at 02:00 ending Tuesday at 08:00, missing counters and long suspend. Use exact boundary values rather than sleeping in tests.
 - [ ] Wire five-second online samples to the actor.
 - [ ] Implement all timeout, startup, hold and manual Off rules from the spec.
-- [ ] Add renewable job leases.
+- [ ] Implement renewable service reservations for the CS-01 lease interface. Include loss of renewal, explicit Retry after three blocked attempts and a fresh full quiet period after activity.
 - [ ] Expired leases require a new observation period and lock checks.
 - [ ] Treat OS motor sleep separately from access.
-- [ ] Rerun `cargo test -p cs-core --test idle` and require all cases to pass. Add service-side counter and lease tests under `crates/service/tests/idle.rs` and require `cargo test -p cs-service --test idle` to pass too.
+- [ ] Rerun `cargo test -p cs-core --test idle` and require all cases to pass. Also require `cargo test -p cs-service --test idle` to pass too.
 - [ ] Review the scoped diff and commit as `g1: implement idle, holds and startup rules`.
 
-**Return the timer and lease decisions.** Publish the decision enum and reason codes, service timers, a fake lease issuer and tests for both `cs-core` and `cs-service`. Expose the next deadline and blocker on snapshots.
+**Return the timer and lease decisions.** Publish the decision enum and reason codes, service timers, the production reservation endpoint and tests for both `cs-core` and `cs-service`. Expose the next deadline and blocker on snapshots.
 
-**Consumers** [CS-09](#cs-09), [CS-12](#cs-12), [CS-13](#cs-13) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-09](#cs-09), [CS-12](#cs-12), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-08
 
@@ -257,24 +254,24 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-05](#cs-05)  ·  [Shared contract](CONTRACTS.md#messages)
 
-**Files**  `apps/desktop/src-tauri/Cargo.toml`, `apps/desktop/src-tauri/src/{main,client,tray}.rs`, `apps/desktop/src-tauri/capabilities/default.json`, `apps/desktop/src/{App.svelte,store.ts,Dashboard.svelte,Shelf.svelte}`<br>
+**Files**  `.node-version`, `package.json`, `package-lock.json`, `apps/desktop/package.json`, `.github/workflows/check.yml`, `apps/desktop/src-tauri/Cargo.toml`, `apps/desktop/src-tauri/src/{main,client,tray}.rs`, `apps/desktop/src-tauri/capabilities/default.json`, `apps/desktop/src/{App.svelte,store.ts,Dashboard.svelte,Shelf.svelte}`<br>
 **Acceptance suite**  `apps/desktop/src/shelf.test.ts`<br>
 **Contract**  `Reply and events → applySnapshot(snapshot: Snapshot): void and requestAccess(id: DiskId, enabled: boolean): Promise<Reply>`
 
 - [ ] Specify `no_optimistic_sleep` in the acceptance suite. Render offline with unverified motor, busy, missing and disconnected fixtures. Double-clicking Off sends one request. Reconnect refreshes state. Closing the window keeps the tray running.
 - [ ] **Integration case.** Inject out-of-order events and a reconnect with a new service session. Assert stale updates cannot revert the card and only one click is submitted while pending. Verify tray and dashboard use the same store.
 - [ ] Run `npm test --workspace apps/desktop -- --run src/shelf.test.ts` and confirm the missing behavior causes the expected failure.
-- [ ] Initialize Svelte, TypeScript, Vitest, Tauri and the frontend check script. Own the native tray, routes, shared state and `apps/desktop/src-tauri/Cargo.toml`. Use the protocol fixtures for development without an installed service.
+- [ ] Pin Node, create the npm workspace and generate the lockfile with real dependencies. Add desktop CI. Initialize Svelte, TypeScript, Vitest, Tauri and the frontend check script. Own the native tray, routes, shared state and `apps/desktop/src-tauri/Cargo.toml`. Use the protocol fixtures for development without an installed service.
 - [ ] Render On, Off, pending, missing, blocked, failed standby, offline-only, busy and disconnected states. Offer a recovery path even if SMART data is absent. Never derive motor state from toggle position.
 - [ ] Configure a local-only Tauri window, minimal capabilities and a restrictive content policy.
 - [ ] Connect the native tray and cached dashboard to a common revision-aware store.
-- [ ] Provide keyboard switches, pending states, holds, pause automation and recovery links.
+- [ ] Provide keyboard switches, pending states, holds, pause automation and recovery links. Test a native single-click plus double-click sequence. Show the tray panel once with no flash or toggle. Dashboard opening requires an explicit menu or panel action.
 - [ ] Rerun `npm test --workspace apps/desktop -- --run src/shelf.test.ts` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: build the tray and dashboard`.
 
 **Return the standard-user shell.** Deliver the shared view store, typed service client, accessible controls and an isolated fixture mode with no live fallback. Document where feature modules register views.
 
-**Consumers** [CS-09](#cs-09), [CS-12](#cs-12), [CS-14](#cs-14) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-09](#cs-09), [CS-12](#cs-12), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-09
 
@@ -282,21 +279,22 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-07](#cs-07), [CS-08](#cs-08)  ·  [Shared contract](CONTRACTS.md#timing)
 
-**Files**  `apps/desktop/src/{AddDisk,Disks,Settings,Activity}.svelte`, `apps/desktop/src-tauri/src/settings.rs`<br>
+**Files**  `apps/desktop/src/{AddDisk,Disks,Settings,Activity}.svelte`, `apps/desktop/src-tauri/src/{settings,blockers}.rs`<br>
 **Acceptance suite**  `apps/desktop/src/settings.test.ts`<br>
 **Contract**  `Snapshot and EnrollmentCandidate → savePolicy(id: DiskId, policy: Policy): Promise<Reply>`
 
 - [ ] Specify `enrollment_is_explicit` in the acceptance suite. No inventory scan on window open. The wizard shows every affected volume and exclusions. Enrollment changes no power state. Updating A leaves B alone. Removal offers metadata and access choices.
 - [ ] **Integration case.** Open two settings editors against one revision. Require refresh after the first save. Test removal while a job is active, removal of an absent disk and refusal of a changed candidate.
 - [ ] Run `npm test --workspace apps/desktop -- --run src/settings.test.ts` and confirm the missing behavior causes the expected failure.
-- [ ] Build a scan warning, whole-disk disclosure and explicit confirmation. Re-resolve the candidate after admin approval. Canceling any step must leave enrollment and power state untouched.
+- [ ] Build a scan warning, whole-disk disclosure including reboot persistence, optional indexing trade-offs and explicit confirmation using CS-05’s helper. Re-resolve the candidate after admin approval. Canceling any step must leave enrollment and power state untouched.
+- [ ] Show a bounded retry countdown, one notification and Retry. Support optional [known-file diagnostics](CONTRACTS.md#contention) with the owner’s consent. Test no known file, no results and access denied. Never change indexing or shut down an application.
 - [ ] Round-trip paused automation, timeout, hold, startup preference, custom name and per-disk state. Expose read-only exclusion reasons, the selected mount paths and occupied-letter guidance.
 - [ ] Add explicit discovery warning, admin enrollment flow, custom names, timer validation, startup choices, login/tray preferences, activity filters and removal.
 - [ ] Show why a disk is ineligible and prevent a stale confirmation from targeting changed hardware.
 - [ ] Rerun `npm test --workspace apps/desktop -- --run src/settings.test.ts` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g1: enroll and manage multiple disks`.
 
-**Return the enrollment and policy editor.** Supply a two-device UI fixture, redacted enrollment events and the policy editor used by the controller demonstration. Keep metadata purge separate from removal.
+**Return the enrollment and policy editor.** Supply a two-device UI fixture, redacted enrollment events and the policy editor used by the controller demonstration. Keep metadata purge separate from removal. Implement [access restoration](CONTRACTS.md#persistence-and-ownership) and explicit acknowledgement for disks left offline.
 
 **Consumers** [CS-10](#cs-10) · [Assignment index](HANDOFF.md#task-index)
 
@@ -342,12 +340,9 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] **Integration case.** Exercise warning bitmasks, unknown fields, wrong-device replies, unsupported SMART, malformed data, executable substitution and a hung child. Confirm inactive devices never launch the collector.
 - [ ] Run `cargo test -p cs-service --test smartctl` and confirm the missing behavior causes the expected failure.
 - [ ] Separate the trusted executable locator, process runner, parser and state reducer. Test the runner with a fake child process and recorded synthetic stdout, stderr, status and timeout combinations.
-- [ ] Check provenance during staging, isolate the process environment and pin the absolute executable. Keep device mapping valid across launch. Disable actions if the target binding cannot be assured. Collect no identifying fields in ordinary logs.
-- [ ] Pin the unmodified Windows release and corresponding source by digest after provenance review.
+- [ ] Check provenance and pin the unmodified executable and matching source by digest. Collect no identifying fields in ordinary logs.
 - [ ] Use a protected absolute executable path, fixed arguments, no shell, restricted environment, bounded output and timeout.
-- [ ] Recheck target mapping before launch and identity in the result.
-- [ ] Use documented JSON and standby guards.
-- [ ] Never run smartd.
+- [ ] Keep the device binding valid across launch and check the returned identity. Refuse uncertain mappings. Use JSON and standby guards. Never launch smartd.
 - [ ] Rerun `cargo test -p cs-service --test smartctl` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g2: bundle and isolate smartctl`.
 
@@ -361,14 +356,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-07](#cs-07), [CS-08](#cs-08), [CS-11](#cs-11)  ·  [Shared contract](CONTRACTS.md#health)
 
-**Files**  `crates/service/src/{health,self_tests}.rs`, `crates/service/migrations/002_health.sql`, `apps/desktop/src/{Health,HealthHistory}.svelte`, `apps/desktop/src/health.test.ts`<br>
+**Files**  `crates/service/src/{health,self_tests}.rs`, `crates/service/migrations/004_health.sql`, `apps/desktop/src/{Health,HealthHistory}.svelte`, `apps/desktop/src/health.test.ts`<br>
 **Acceptance suite**  `crates/service/tests/health.rs`<br>
 **Contract**  `HealthResult → reduce_health(Previous, HealthResult) -> HealthSample`
 
 - [ ] Specify `cached_health_stays_cached` in the acceptance suite. Advance a parked disk 24 hours and open Health repeatedly. Expect zero tool launches, dated cached values and unsupported fields marked unavailable. An active self-test prevents automatic parking.
 - [ ] **Integration case.** Exercise failed SMART status, rising pending sectors, unavailable temperature and external tests. Confirm the UI explains stale readings. Simulate 24 hours offline and assert zero tool launches.
 - [ ] Run `cargo test -p cs-service --test health` and confirm the missing behavior causes the expected failure.
-- [ ] Add `crates/service/migrations/002_health.sql`. Model sample validity per field. Save actual sample time and separate last-attempt time. A failed refresh must not replace good history with zeroes.
+- [ ] Add `crates/service/migrations/004_health.sql`. Model sample validity per field. Save actual sample time and separate last-attempt time. A failed refresh must not replace good history with zeroes.
 - [ ] Use the shared scheduler eligibility decision. Self-tests require an exclusive hold, explicit action and a recoverable record of start, last known progress and observed result.
 - [ ] Persist trends and thresholds, flag worsening sector counts, show actual SMART status and test history.
 - [ ] Schedule observations only under the active-use policy. Treat self-tests as separate consented work and check for external tests before parking. Defer on uncertainty during known tests.
@@ -389,19 +384,19 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Publish a reliable offline catalogue**  ·  Library  ·  G3
 
-**Requires** [CS-07](#cs-07)  ·  [Shared contract](CONTRACTS.md#library)
+**Requires** [CS-01](#cs-01)  ·  [Shared contract](CONTRACTS.md#library)
 
 **Files**  `crates/library/src/{store,scan,paths}.rs`, `crates/library/migrations/001_catalogue.sql`<br>
 **Acceptance suite**  `crates/library/tests/scan.rs`<br>
-**Contract**  `User-approved Root and JobLease → scan(Root, JobLease) -> ScanReport`
+**Contract**  `CS-01 lease trait → scan(Root, &dyn JobLease) -> ScanReport`
 
 - [ ] Specify `interrupted_generation_is_hidden` in the acceptance suite. Cancel mid-scan, deny access to a subtree and inject a junction outside the root. Preserve previous records, label stale coverage, never traverse the junction and round-trip unusual UTF-16 names.
 - [ ] **Integration case.** Test a denied subtree, a directory loop, disconnected root, rename, two hard links, Unicode edge cases and interruption just before publication. Keep the previous generation visible after a failed publish.
 - [ ] Run `cargo test -p cs-library --test scan` and confirm the missing behavior causes the expected failure.
+- [ ] Depend only on CS-01. Use the fake lease against synthetic directories. Revoke it mid-batch and before publication. Assert no later reads and no visible partial generation. Run without service, desktop, Windows disk adapter or device access.
 - [ ] Open the owner store on a fixed system path. Validate selected roots against the leased volume. Walk with owner permissions, preserve lossless names and skip reparse points without resolving their targets.
 - [ ] Use a per-root scan generation, cancellation tokens, bounded transactions and coverage records. Leave a previous complete generation queryable during scans. Preserve stale entries only under inaccessible subtrees.
-- [ ] Use owner permissions, explicit roots and exclusions, volume-relative IDs, chunked writes and a generation pointer switched transactionally at completion.
-- [ ] Record skipped items.
+- [ ] Record skipped items, root exclusions and volume-relative identities in owner migration 001.
 - [ ] Keep entries, hash history and tags independent of mutable paths.
 - [ ] Rerun `cargo test -p cs-library --test scan` and require all cases to pass.
 - [ ] Review the scoped diff and commit as `g3: publish a reliable offline catalogue`.
@@ -414,9 +409,9 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Search all catalogues without disk access**  ·  Library  ·  G3
 
-**Requires** [CS-08](#cs-08), [CS-13](#cs-13)  ·  [Shared contract](CONTRACTS.md#library)
+**Requires** [CS-13](#cs-13)  ·  [Shared contract](CONTRACTS.md#library)
 
-**Files**  `crates/library/src/{index,search,tags}.rs`, `apps/desktop/src/{Catalogue,FileDetails}.svelte`, `apps/desktop/src/catalogue.test.ts`, `qa/fixtures/library.md`<br>
+**Files**  `crates/library/src/{index,search,tags}.rs`, `crates/library/migrations/002_search.sql`, `qa/fixtures/library.md`<br>
 **Acceptance suite**  `crates/library/tests/search.rs`<br>
 **Contract**  `ScanReport and local store → search(Query, Cursor) -> Page<EntrySummary>`
 
@@ -424,32 +419,33 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] **Integration case.** Instrument every entry point to live storage and shell metadata. Assert zero attempts on browse, filter, inspect, sort and copy-path. Measure 100 warm queries separately from fixture creation.
 - [ ] Run `cargo test -p cs-library --test search` and confirm the missing behavior causes the expected failure.
 - [ ] Write the normalized content and FTS index as part of the same publication boundary. Bind a cursor to query, sort order and generation. A changed generation returns a refresh instruction.
-- [ ] Define literal search for punctuation and short names, tag and extension filters, range semantics, stable ordering and a 100-row first page. Supply generic icons from bundled assets.
-- [ ] Index normalized names and relative paths with SQLite FTS5.
+- [ ] Define literal search for punctuation and short names, tag and extension filters, range semantics, stable ordering and a 100-row first page. Return icon categories without fetching shell metadata. No Tauri or hardware dependencies.
+- [ ] Backfill normalized names and relative paths with SQLite FTS5 in owner migration 002. Test upgrading a published 001 catalogue without reading its source disk.
 - [ ] Bind literal queries and escape operators.
 - [ ] Provide short-term fallback, stable paged ordering, tree navigation, tags, saved searches and cache-only properties.
 - [ ] Add a deterministic million-entry fixture generator and timed query set.
-- [ ] Rerun `cargo test -p cs-library --test search` and require all cases to pass. Also run `npm test --workspace apps/desktop -- --run src/catalogue.test.ts` and require a pass.
-- [ ] **Separate validation.** Eject the lab drive and show the catalogue in the UI with zero attempted archive reads. Record warm p95 search latency and owner database size.
+- [ ] Rerun `cargo test -p cs-library --test search` and require all cases to pass. Run the million-entry benchmark against synthetic data and record warm p95 search latency and database size. The UI demonstration belongs to CS-15.
 - [ ] Review the scoped diff and commit as `g3: search all catalogues without disk access`.
 
-**Return the offline query model.** Supply the paged search API, filter state, tree, details panel, saved-search persistence and deterministic benchmark inputs. Record fixture seed, count, hardware and measured p95.
+**Return the offline query model.** Supply the paged search API, filter state, tree data, detail projections, saved-search persistence and deterministic benchmark inputs. Record fixture seed, count, hardware and measured p95.
 
 **Consumers** [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-15
 
-**Resolve an offline result safely**  ·  Library  ·  G3
+**Integrate the catalogue, leases and safe live selection**  ·  Library  ·  G3
 
-**Requires** [CS-14](#cs-14)  ·  [Shared contract](CONTRACTS.md#library)
+**Requires** [CS-07](#cs-07), [CS-08](#cs-08), [CS-14](#cs-14)  ·  [Shared contract](CONTRACTS.md#library)
 
-**Files**  `crates/library/src/resolve.rs`, `apps/desktop/src-tauri/src/open.rs`, `apps/desktop/src/WakeDialog.svelte`<br>
-**Acceptance suite**  `crates/library/tests/resolve.rs`<br>
+**Files**  `crates/library/src/resolve.rs`, `apps/desktop/src-tauri/src/{open,lease}.rs`, `apps/desktop/src/{Catalogue,FileDetails,WakeDialog}.svelte`, `apps/desktop/src/catalogue.test.ts`, `apps/desktop/src-tauri/tests/lease.rs`<br>
+**Acceptance suite**  `crates/library/tests/resolve.rs`, `apps/desktop/src-tauri/tests/lease.rs` and `apps/desktop/src/catalogue.test.ts`<br>
 **Contract**  `EntryId and UserConsent → resolve_live(EntryId, UserConsent) -> Result<VerifiedEntry>`
 
 - [ ] Specify `junction_changed_after_search` in the acceptance suite. Cancel yields no wake. A replacement disk, changed file ID, substituted junction or missing file produces a visible stale result and no shell call.
 - [ ] **Integration case.** Replace a directory with a junction between component checks. Substitute a same-name same-size object and cancel a wake prompt. Expect zero out-of-root opens and no arbitrary launch.
-- [ ] Run `cargo test -p cs-library --test resolve` and confirm the missing behavior causes the expected failure.
+- [ ] Run `cargo test -p cs-library --test resolve`, `cargo test -p cs-desktop --test lease` and `npm test --workspace apps/desktop -- --run src/catalogue.test.ts` and confirm the missing behavior causes the expected failure.
+- [ ] Wire [the production guard](CONTRACTS.md#lease-interface) to CS-07. Test lease loss during a scan, cancellation, a rejected Park while leased and no fake fallback. Test Rust and UI boundaries before live integration.
+- [ ] Bind the CS-14 query API to the tree, results and details views using bundled icons. Confirm zero device calls during offline browsing. Only explicit approved live actions may wake a disk.
 - [ ] Bind consent to one entry and action. Resolve the saved identity after wake, open relative to a verified root and hold verified handles through the operation. Offer rescan if the target has changed.
 - [ ] Keep live resolution in the owner process. Reject absolute components, parent traversal, redirected ancestors and substituted final files. Use the containing directory alone if file selection cannot be guaranteed.
 - [ ] Route approval through the disk actor.
@@ -457,7 +453,8 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Show the containing folder with selection after validation. If the original item cannot be identified confidently, open only the verified containing folder after user review.
 - [ ] Never auto-execute archived content.
 - [ ] Offer rescan on mismatch.
-- [ ] Rerun `cargo test -p cs-library --test resolve` and require all cases to pass.
+- [ ] Rerun `cargo test -p cs-library --test resolve`, `cargo test -p cs-desktop --test lease` and `npm test --workspace apps/desktop -- --run src/catalogue.test.ts`. Require all to pass.
+- [ ] **Separate validation.** Demonstrate real service lease enforcement on an approved lab disk, then browse the published catalogue with that disk unavailable. Assert zero attempted device access and record end-to-end search latency.
 - [ ] Review the scoped diff and commit as `g3: resolve an offline result safely`.
 
 **Return the verified live selection.** Supply an opaque `VerifiedEntry` carrying validated handles and a typed stale result. Task 16 must consume the handle without relying on a cached absolute path.
@@ -472,7 +469,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-15](#cs-15)  ·  [Shared contract](CONTRACTS.md#copies)
 
-**Files**  `crates/library/src/{copy,manifest,stage}.rs`, `apps/desktop/src/{Archive,Retrieve}.svelte`, `crates/library/migrations/002_jobs.sql`<br>
+**Files**  `crates/library/src/{copy,manifest,stage}.rs`, `apps/desktop/src/{Archive,Retrieve}.svelte`, `crates/library/migrations/003_jobs.sql`<br>
 **Acceptance suite**  `crates/library/tests/copy.rs`<br>
 **Contract**  `VerifiedEntry or user-selected source → copy_verified(CopyPlan, JobLease) -> CopyReport`
 
@@ -499,7 +496,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-16](#cs-16)  ·  [Shared contract](CONTRACTS.md#copies)
 
-**Files**  `crates/library/src/{baseline,verify,report}.rs`, `crates/library/migrations/003_versions.sql`, `apps/desktop/src/Integrity.svelte`<br>
+**Files**  `crates/library/src/{baseline,verify,report}.rs`, `crates/library/migrations/004_versions.sql`, `apps/desktop/src/Integrity.svelte`<br>
 **Acceptance suite**  `crates/library/tests/integrity.rs`<br>
 **Contract**  `CopyReport or verified selection → verify(EntryId, BaselineId) -> Verdict`
 
@@ -551,14 +548,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-12](#cs-12), [CS-17](#cs-17)  ·  [Shared contract](CONTRACTS.md#timing)
 
-**Files**  `crates/library/src/{jobs,schedule,checkpoint}.rs`, `crates/library/migrations/004_schedules.sql`, `crates/service/src/maintenance.rs`, `apps/desktop/src-tauri/src/jobs.rs`, `apps/desktop/src/{Jobs,Notifications}.svelte`<br>
+**Files**  `crates/library/src/{jobs,schedule,checkpoint}.rs`, `crates/library/migrations/005_schedules.sql`, `crates/service/src/maintenance.rs`, `apps/desktop/src-tauri/src/jobs.rs`, `apps/desktop/src/{Jobs,Notifications}.svelte`<br>
 **Acceptance suite**  `crates/library/tests/jobs.rs`<br>
 **Contract**  `JobSpec, owner session and Policy → plan_run(JobSpec, Context) -> RunDecision`
 
 - [ ] Specify `missed_run_does_not_wake` in the acceptance suite. Across restart, daylight-saving change, lost owner session, expired lease and two missed windows, coalesce to one deferred run. After an interrupted folder copy verify completed files and restart only incomplete items.
 - [ ] **Integration case.** Test disconnection, owner logout, overnight holds, two jobs requesting disk pairs in opposite order and a bad SMART signal while queued. No deadlock, unexpected wake or duplicate publication is acceptable.
 - [ ] Run `cargo test -p cs-library --test jobs` and confirm the missing behavior causes the expected failure.
-- [ ] Add `crates/library/migrations/004_schedules.sql`. Separate recurring definitions, scheduled occurrences and run attempts. Give each occurrence an idempotency key and explicit per-job wake policy.
+- [ ] Add `crates/library/migrations/005_schedules.sql`. Separate recurring definitions, scheduled occurrences and run attempts. Give each occurrence an idempotency key and explicit per-job wake policy.
 - [ ] Use a deterministic clock to cover DST gaps, repeated local times and missed runs. Resume at item boundaries, verify previous receipts and release all leases on failure. Schedule health checks through the service.
 - [ ] Implement per-disk job exclusivity with deterministic ordering for two disks.
 - [ ] Offer daily, weekly, monthly or manual maintenance with separate wake consent.
@@ -642,10 +639,10 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Run `pwsh -NoProfile -File qa/installer.ps1 -Mode Validate` and confirm the missing behavior causes the expected failure.
 - [ ] Build manifests from trusted inputs. Fail validation on altered hashes, absent corresponding source, missing notices, insecure ACLs, mismatched versions or a missing production signature.
 - [ ] Keep validate mode read-only. Test upgrade and rollback on isolated Windows VMs with active jobs, a missing disk and interrupted migration. Preserve owner data and provide independent recovery before uninstall.
-- [ ] Prepare a per-machine offline installer with a production signing stage with the WebView2 offline prerequisite where permitted.
+- [ ] Prepare the per-machine offline installer with the WebView2 prerequisite where permitted. Sign and verify all production binaries, including the CS-05 approval helper and CS-06 recovery utility. Verify the cross-credential UAC flow and protected install path in a clean VM.
 - [ ] Register the service, restrict binaries and pipe permissions, separate user login startup, quiesce jobs during updates and roll back failures.
 - [ ] Follow the source checklist below.
-- [ ] Offer access restoration and catalogue export before uninstall.
+- [ ] Test [persistent flag recovery](CONTRACTS.md#persistence-and-ownership) and catalogue export before uninstall, including an offline disk predating enrollment, a missing disk, explicit leave-offline, failed activation and restart after restored access.
 - [ ] Rerun `pwsh -NoProfile -File qa/installer.ps1 -Mode Validate` and require all cases to pass.
 - [ ] **Separate validation.** On clean Windows VMs test standard-user runtime, install offline, repair, upgrade, rollback and uninstall with online, offline and missing fixtures. Confirm no task, service or orphan elevated executable remains.
 - [ ] Review the scoped diff and commit as `g5: package, upgrade and remove safely`.
@@ -665,7 +662,7 @@ Create the minimum runnable test target and build metadata before a task's first
 **Contract**  `Gate records and sanitized lab metrics → compatibility table and release recommendation`
 
 - [ ] Specify `incomplete_evidence_blocks_release` in the acceptance suite. A missing lab record, unexpected wake, unresolved security issue or failed rollback must fail the release check. Exclude an unqualified controller from advertised support.
-- [ ] **Integration case.** Record each of 20 cycles and a separate 24-hour soak. Correlate time-stamped power observations with app traces, firmware events and other tools. Unexplained wakes remain open findings.
+- [ ] **Integration case.** Feed the validator synthetic records for 20 cycles and a separate 24-hour soak. Remove one cycle, inject an unexplained wake and omit one gate in separate negative cases. Require a hold decision each time.
 - [ ] Run `pwsh -NoProfile -File qa/acceptance.ps1 -Mode Validate` and confirm the missing behavior causes the expected failure.
 - [ ] Collect evidence against one exact candidate. Reject mismatched builds, incomplete tester records or missing independent hardware observations. Separate supported controller combinations from untested configurations.
 - [ ] Validate the evidence reader with missing, malformed, contradictory and stale fixtures. Run the full software suite separately from supervised physical tests. A passing validator test cannot stand in for a passing release decision.
@@ -674,6 +671,7 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Publication needs separate authorization.
 - [ ] Rerun `pwsh -NoProfile -File qa/acceptance.ps1 -Mode Validate` and require all cases to pass.
 - [ ] **Separate validation.** Run the 24-hour soak, 20 physical cycles, contention and failure matrix, performance targets and an independent restore drill. Record outcomes before considering a separately approved personal-drive pilot.
+- [ ] Reject a release until every G0–G5 gate passes for the complete scope. No limited preview or early public release.
 - [ ] Review the scoped diff and commit as `g5: qualify hardware and record the release decision`.
 
 **Return the release recommendation.** Deliver an explicit ship or hold recommendation with supported configurations, blockers, rollback evidence and remaining risks. Publication and any personal-drive pilot remain separate user decisions.
