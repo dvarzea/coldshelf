@@ -104,7 +104,7 @@ Keep the disk online while a file is open or an exclusive lock fails. Show the n
 
 ## Release gates
 
-Each gate ends in a demonstration and a written pass/fail record. The numbering maps to the [engineering checklist](DEVELOPMENT_PLAN.md). The gates define acceptance criteria. CS-13 and the CS-14 search engine can run beside the Windows work once CS-01 is integrated. CS-15 joins the branches and validates real lease behavior before live scanning.
+Each gate ends in a demonstration and a written pass/fail record. The numbering maps to the [engineering checklist](DEVELOPMENT_PLAN.md). The gates define acceptance criteria. CS-13 and the CS-14 search engine can run beside the Windows work once CS-01 is integrated. CS-15 joins the branches and verifies both the active lease and the actual volume and directory identity before live scanning. See [root binding](CONTRACTS.md#root-binding) and [catalogue publication](CONTRACTS.md#catalogue-publication).
 
 | Gate | Engineering tasks | Demonstration |
 |---|---|---|

@@ -25,9 +25,25 @@ The core owns value types, fake time and device abstractions. Windows code alone
 
 ### Lease interface
 
-CS-01 defines a small `JobLease` trait in `cs-core` with `disk_id() -> DiskId` and `check() -> Result<(), LeaseError>` on a borrowed lease. Include Revoked, Expired and Disconnected results. An injected fake controls time and failure points in tests only. CS-13 takes a borrowed trait instance and checks the disk binding at entry, before every batch and before publication. On failure it stops new reads and discards the unpublished generation. The old generation remains visible.
+CS-01 defines `JobLease` in `cs-core`. A borrowed lease exposes `target(&self) -> &LeaseTarget`, `disk_id(&self) -> DiskId` derived from the target and `check(&self) -> Result<(), LeaseError>`. The immutable `LeaseTarget` carries DiskId, enrolled data VolumeId and topology revision. Lease errors include Revoked, Expired, Disconnected and IdentityChanged. The test issuer controls time, target and fault injection without any OS device calls.
 
-CS-07 owns the real service reservation. CS-15 implements the renewing desktop guard over that protocol, holds it for the entire scan and releases it on completion, cancellation or error. Fail closed if renewal cannot be confirmed before expiry. Service arbitration and a fresh idle window remain mandatory after a disconnect. Never fall back to a fake in a production build. CS-14 reads published data without any lease.
+CS-05 defines the lease reply fields. CS-07 derives the target from service-verified enrollment and current device evidence, never from an owner-supplied path or volume claim. Revoke a reservation on a changed mapping. Renewal cannot silently substitute a different target. CS-15 owns the renewing desktop guard until completion, cancellation or error. If renewal fails, stop new work before expiry. Require fresh idle observations after disconnect. Offline search never acquires a lease.
+
+### Root binding
+
+A lease reserves an enrolled disk. A separate check establishes where a selected directory actually resides. CS-01 owns both abstractions in `cs-core`. CS-13 consumes them without a Windows dependency. CS-15 supplies the owner-side Windows adapter.
+
+| Contract | Guarantee |
+|---|---|
+| `RootBinding::bind(&self, root: &Root, target: &LeaseTarget) -> Result<Box<dyn BoundRoot>, BindingError>` | Open the approved root under owner permissions. Verify the opened object against the lease before enumerating anything. A path, letter or cached catalogue entry alone cannot prove location. |
+| `BoundRoot::identity(&self) -> &RootIdentity` | Return the observed volume identity and directory file ID. Pin the verified directory for the scan. On a rescan compare both with the accepted root record. A replacement needs new consent. |
+| `BoundRoot::next_batch(&mut self, limit: usize) -> Result<Option<EntryBatch>, BindingError>` | Read relative to the retained directory. Return at most the positive limit of entries or coverage warnings, then None at completion. Refuse redirected traversal. The scanner never needs a raw path or OS handle. |
+| `BoundRoot::revalidate(&self, target: &LeaseTarget) -> Result<(), BindingError>` | Reject changed identity, revoked topology, redirection or insufficient evidence. Use the same retained directory for traversal. Never reopen the original string as a fallback. |
+| `BindingError` | Distinguish VolumeMismatch, RootChanged, Redirected, Unavailable and Ambiguous. A binding failure invalidates the entire pending generation. |
+
+- **CS-01** defines Root, RootIdentity, EntryBatch and the interfaces above. Provide an in-memory mapping from synthetic root to independently configured volume and directory identities. A fake that simply echoes the requested target cannot detect a wrong-volume bug. Expose a traversal counter and scriptable identity changes. Test doubles are excluded from production paths.
+- **CS-13** checks the lease before binding, compares the observed volume with the target and traverses only through the bound root. Check the lease and binding before every batch and immediately before publishing. Initial mismatch means zero directory enumeration. A later mismatch stops further reads, discards staged results and leaves the prior generation visible. An inaccessible child with a still-valid root remains a coverage warning.
+- **CS-15** resolves the enrolled volume from the desktop’s authenticated lease result. Verify the selected directory by handle within that volume under the signed-in user. Validate path components without following reparse points or crossing mounts, and retain the handle for relative traversal. The service receives no owner path. Treat a changed directory at the same path or a reused drive letter as stale. Do not mount unknown hardware for this check.
 
 ## Messages
 
@@ -160,7 +176,7 @@ A failed [exclusive volume lock](https://learn.microsoft.com/en-us/windows/win32
 | 06 | Machine 002. Request uniqueness by owner and RequestId, operation phases, persistent flag ownership, event sequence and recovery evidence |
 | 07 | Machine 003. Reservation and hold records. Reconcile stale reservations after restart |
 | 12 | Machine 004. Health samples, tests and retained warnings |
-| 13 | Owner 001. Root, generations, entries, raw relative UTF-16 components, file identity, coverage and publication pointer |
+| 13 | Owner 001. Root with observed volume and directory identities, generations, entries, raw relative UTF-16 components, file identity, coverage and publication pointer |
 | 14 | Owner 002. Normalized search keys, FTS, tags, saved queries and backfill for existing generations |
 | 16 | Owner 003. Per-item receipts, stage identity, source and destination fingerprints, phase, digests and publication status |
 | 17 | Owner 004. Immutable versions, unique receipt reference, accepted baseline and verification history |
@@ -170,7 +186,15 @@ Each listed owner appends its own migration. The integrator reserves independent
 
 **Search semantics.** Normalize display search keys consistently, preserve exact original names separately, bind query text as literal terms and use a safe fallback for one- and two-character queries. Apply inclusive size ranges and half-open time ranges. Use a deterministic final tie-breaker of EntryId. Cursors include query identity and published generation. A changed generation requires a refresh. Return at most 100 results per page. Offline operations cannot call existence checks, shell icon or thumbnail extraction, hardware probes or the network.
 
-**Publication.** Build a new generation in bounded batches. Publish the visible pointer and matching index together. Preserve inaccessible ranges with an explicit stale flag. Never interpret an absent volume as an empty successful scan. Reconcile verified copy receipts arriving during a scan so a later publication cannot hide them.
+### Catalogue publication
+
+CS-13 owns the initial generation writer in `crates/library/src/scan.rs` and `store.rs`. Its tests and publication path must work with owner migration 001 alone. Preserve inaccessible ranges as stale. Never interpret an absent disk as an empty successful scan.
+
+CS-14 modifies those two files after CS-13 integrates. Keep one transaction owner in `store.rs`. Stage catalogue entries, normalized keys and FTS rows in bounded batches under an unpublished generation. All tree, detail and search queries must filter by the published generation in one consistent read snapshot.
+
+1. Complete staged indexing and validate its coverage against the staged entries. In one final write transaction check the expected prior generation, complete any pending index updates, check lease and root validity, then switch the published generation. Commit once. No independent index commit may expose the new results.
+2. On error, cancellation or lost binding, roll back and leave the previous generation searchable. Discard abandoned staging safely. Backfill migration 002 from stored entries without touching the source disk. If the upgrade fails, preserve the prior store.
+3. Prove concurrent readers see either the old tree and old search hits or the new tree and new hits. Inject a failed FTS write and a crash before commit. Reopen the store and require the old results in both views. Retry cleanly and require the new results without duplicates. Reconcile verified receipts introduced by CS-16 so a later scan cannot hide them.
 
 ## Copies
 

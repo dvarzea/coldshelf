@@ -10,14 +10,14 @@
 2. Agree on a single owner and record the ID, base commit and affected shared files in the team's chosen tracker or coordinating thread. If no tracker exists, use a local handoff note. Never infer that a task is unclaimed from an old copy of this guide.
 3. Read the [product decisions](ROADMAP.md#decisions-for-review), [global constraints](DEVELOPMENT_PLAN.md#global-constraints), your numbered brief and its linked contract. Check the upstream tests before using an interface. The roadmap governs intended behavior. The contracts govern shared representations. Resolve conflicts in the narrowest place and record the decision for downstream users.
 4. Use a task-specific branch such as `cs/01-simulator` from that base. For concurrent work use separate checkouts. Branch names are suggestions. Do not have two agents operate on the same working tree.
-5. Write the named failing acceptance case first. Run the command in the brief, implement, rerun and check the affected packages. Missing dependencies are setup problems. They do not prove the test caught the failure.
+5. Write the named failing acceptance case first. Run the commands in the brief, implement and rerun every suite in the acceptance set. Record one result per suite and check the affected packages. Missing dependencies are setup problems. They do not prove the test caught the failure.
 6. Review the scoped diff and return the evidence below. Keep code, tests, lockfile changes and the necessary documentation together. A local commit is sufficient for a handoff when Git work is authorized. No publishing or pushing is implied.
 
 ## Assignment prompt
 
 Copy this into an agent session with repository access. Change the task ID for later assignments.
 
-> Implement CS-01 only. Start from the current integrated planning revision. Read AGENTS.md, docs/HANDOFF.md, the CS-01 entry in docs/DEVELOPMENT_PLAN.md and the linked contract in docs/CONTRACTS.md. Confirm prerequisites and the starting commit. Use synthetic fixtures only. Write the failing test first, implement the smallest complete change, run the acceptance suite and relevant regression checks, then return the handoff template with evidence. Stop at the task boundary. Do not touch physical disks, install a system service, push, publish or mark physical checks passed.
+> Implement CS-01 only. Start from the current integrated planning revision. Read AGENTS.md, docs/HANDOFF.md, the CS-01 entry in docs/DEVELOPMENT_PLAN.md and the linked contract in docs/CONTRACTS.md. Confirm prerequisites and the starting commit. Use synthetic fixtures only. Write the failing test first, implement the smallest complete change, run each suite in the acceptance set and relevant regression checks, then return the handoff template with evidence. Stop at the task boundary. Do not touch physical disks, install a system service, push, publish or mark physical checks passed.
 
 ## Task index
 
@@ -51,8 +51,8 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 
 ### Work that can overlap
 
-- **First** complete 01, including the pure lease trait and test issuer. Assign 02 and 13 as soon as the shared API lands. Each uses its own crate and a separate checkout.
-- **Library** run 13 → 14 on synthetic directories and the fake lease. No Windows service, desktop, npm or hardware approval is required for either. Task 15 joins the search API from 14, the service reservation from 07 and the desktop shell from 08. It owns the catalogue UI, renewal guard and approved live selection.
+- **First** complete 01, including the [lease](CONTRACTS.md#lease-interface) and [root binding](CONTRACTS.md#root-binding) traits with independent fakes. Assign 02 and 13 as soon as the shared API lands. Each uses its own crate and a separate checkout.
+- **Library** run 13 → 14 on synthetic directories with the fake lease and independent volume mapping. After 13 integrates, 14 owns the edits to `scan.rs` and `store.rs` for [atomic catalogue publication](CONTRACTS.md#catalogue-publication). No Windows service, desktop, npm or hardware approval is required for either. Task 15 joins the search API from 14, the service reservation from 07 and the desktop shell from 08. It owns the catalogue UI, real owner-side root binding, renewal guard and approved live selection.
 - **Windows and service** after 02, run 03 → 04 alongside 05. Task 08 uses protocol fixtures from 05. Task 06 requires 04 and 05. Software proofs and simulated capabilities permit dependent code to proceed while hardware evidence stays pending.
 - **Controller and health** start 07 and 11 after 06. Once 07 and 08 land, 09 → 10 can proceed independently from catalogue integration. Task 12 also needs 11.
 - **Archive** continue 16 → 17, then split 18 and 19 once each has its listed inputs. The scheduler requires 12. Integrate both before 20.
