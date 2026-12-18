@@ -72,7 +72,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** None. Start here.  ·  [Shared contract](CONTRACTS.md#identity)
 
-**Files**  `Cargo.toml`, `Cargo.lock`, `.gitignore`, `docs/setup.md`, `crates/core/{Cargo.toml,src/lib.rs,src/lease.rs,src/root_binding.rs}`, `rust-toolchain.toml`, `crates/core/src/{model,simulator}.rs`, `qa/fixtures/devices.json`, `.github/workflows/check.yml`<br>
+**Files**  `Cargo.toml`, `Cargo.lock`, `.gitignore`, `docs/setup.md`, `crates/core/{Cargo.toml,src/lib.rs,src/lease.rs,src/root_binding.rs,src/volume_id.rs}`, `rust-toolchain.toml`, `crates/core/src/{model,simulator}.rs`, `qa/fixtures/devices.json`, `.github/workflows/check.yml`<br>
 **Acceptance set**  `crates/core/tests/simulator.rs`<br>
 **Contract**  `Spec state contract → SimRig::new(Fixture) and SimRig::advance(Duration) -> Vec<Event>`
 
@@ -81,7 +81,7 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Run `cargo test -p cs-core --test simulator` and confirm the missing behavior causes the expected failure.
 - [ ] Document the tested Windows prerequisites, pinned tool versions, clean build and simulator command in `docs/setup.md`. Include `Cargo.lock` alongside the Rust workspace. CS-08 owns the Node toolchain and npm lockfile.
 - [ ] Model two independent fake disks and a fake clock. Build a scripted fault queue keyed by device, operation and call count. Trace every attempted device operation, including rejected opens. Instantiate no Windows adapter in default tests.
-- [ ] Define the [lease interface](CONTRACTS.md#lease-interface) and [root binding](CONTRACTS.md#root-binding). Provide independent synthetic targets and directory mappings. Test revocation, expiry, disconnection, a mismatched volume and replacement of a root at the same path without Windows dependencies.
+- [ ] Define the [lease interface](CONTRACTS.md#lease-interface) and [root binding](CONTRACTS.md#root-binding). Define the shared `VolumeId` value and equality rules. Test GUID case normalization, equal serials with different GUIDs and a serial differing only in its upper 32 bits. Provide independent synthetic targets and directory mappings. Test revocation, expiry, disconnection, a mismatched volume and replacement of a root at the same path without Windows dependencies.
 - [ ] Pin the stable Rust toolchain, configure locked Rust CI and define the shared types, fake storage, clock and event recorder.
 - [ ] Seed online, offline, busy, absent, protected and duplicate samples.
 - [ ] Rerun `cargo test -p cs-core --test simulator` and require all cases to pass.
@@ -104,7 +104,7 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Specify `reused_letter_is_not_identity` in the acceptance set. Replace the device behind F: or duplicate its serial. Both reject. A correctly matched disk with changed number is recognized. Reject every excluded topology and unverified hidden volume.
 - [ ] **Integration case.** Swap the candidate after approval but before opening the control handle. Expect `IdentityChanged` and no write. Change only the disk number and expect the original DiskId to remain valid.
 - [ ] Run `cargo test -p cs-win --test eligibility` and confirm the missing behavior causes the expected failure.
-- [ ] On explicit discovery only, collect volume extents, mount folders, hardware IDs, volume GUID, layout and system roles (boot, recovery, paging and dump) in a read-only inventory.
+- [ ] On explicit discovery only, collect volume extents, mount folders, hardware IDs, the [VolumeId pair](CONTRACTS.md#root-binding) for the online data volume, layout and system roles (boot, recovery, paging and dump) in a read-only inventory.
 - [ ] Classify the inventory without further I/O. Deduplicate paths by physical evidence. Issue a candidate only for one unambiguous supported mapping. Return a stable denial code and user-readable explanation otherwise.
 - [ ] Cover missing and conflicting identifiers, duplicate paths to one disk, mirrored extents, changed layouts, protected roles, encryption and unreadable role information in a table-driven test.
 - [ ] Rerun `cargo test -p cs-win --test eligibility` and require all cases to pass.
@@ -175,14 +175,14 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Requires** [CS-02](#cs-02)  ·  [Shared contract](CONTRACTS.md#messages)
 
-**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/`, `tools/approval/src/main.rs`, `crates/service/src/approval.rs`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
+**Files**  `crates/protocol/src/messages.rs`, `qa/fixtures/protocol/` (including `lease-target.json` and `lease-target-same-serial.json`), `tools/approval/src/main.rs`, `crates/service/src/approval.rs`, `crates/service/src/{main,pipe,owner,enroll}.rs`, `crates/service/migrations/001_machine.sql`<br>
 **Acceptance set**  `crates/service/tests/authorization.rs`<br>
 **Contract**  `Eligibility and Snapshot → handle(VerifiedCaller, Request) -> Reply`
 
 - [ ] Specify `reject_untrusted_control` in the acceptance set. Remote, wrong-owner, stale, oversized, malformed and raw-command requests cause zero device effects. Enrollment without administrator authorization fails. An owner can list approved disks.
 - [ ] **Integration case.** Exercise partial reads, multiple frames, replay, invalid versions, a different local account, a forged owner field, token reuse and a disconnected caller. Assert the simulated device trace is unchanged after rejection.
 - [ ] Run `cargo test -p cs-service --test authorization` and confirm the missing behavior causes the expected failure.
-- [ ] Own the v1 envelope, `qa/fixtures/protocol/`, machine migration 001 and the local client codec used by the desktop. Define positive and denial fixtures before wiring OS transport. Include a lease reply carrying [the service-issued target](CONTRACTS.md#lease-interface) and a rejection fixture for a client-supplied volume claim.
+- [ ] Own the v1 envelope, `qa/fixtures/protocol/`, machine migration 001 and the local client codec used by the desktop. Define positive and denial fixtures before wiring OS transport. Store the verified enrollment [VolumeId](CONTRACTS.md#root-binding) in machine migration 001. Round-trip the two lease reply fixtures in the authorization suite. Preserve the decimal serial above 2^53 exactly and assert the distinct GUIDs produce unequal identities. Reject partial pairs, overflow and client-supplied volume claims.
 - [ ] Implement the [UAC helper and service verification](CONTRACTS.md#administrator-approval). Test owner and approving administrator with different credentials in one interactive session. Reject a different session, a non-elevated caller, canceled UAC, expired challenge, changed owner request and replay.
 - [ ] Create a restricted local-only named pipe, verify both endpoints and caller identity, cap messages at 64 KiB, use protocol version 1 and fixed operation enums.
 - [ ] Initialize a protected machine store through a configurable path. Use an isolated temporary database in tests.
@@ -192,7 +192,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Return the authenticated protocol.** Provide a fake single-owner endpoint, validated request types and snapshot fixtures. Include a separate Windows transport test using an isolated pipe name and no persistent service installation.
 
-**Consumers** [CS-06](#cs-06), [CS-08](#cs-08) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-06](#cs-06), [CS-07](#cs-07), [CS-08](#cs-08), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-06
 
@@ -223,7 +223,7 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Implement idle, holds and startup rules**  ·  Policy  ·  G1
 
-**Requires** [CS-06](#cs-06)  ·  [Shared contract](CONTRACTS.md#timing)
+**Requires** [CS-05](#cs-05), [CS-06](#cs-06)  ·  [Shared contract](CONTRACTS.md#timing)
 
 **Files**  `crates/core/src/idle.rs`, `crates/core/tests/idle.rs`, `crates/service/tests/idle.rs`, `crates/service/migrations/003_reservations.sql`, `crates/service/src/{counters,timers,leases}.rs`<br>
 **Acceptance set**  `crates/core/tests/idle.rs` and `crates/service/tests/idle.rs`<br>
@@ -236,7 +236,8 @@ Create the minimum runnable test target and build metadata before a task's first
 - [ ] Test 5, 30 and 240 minutes, disabled mode, 2-minute startup opt-in, [bounded retry](CONTRACTS.md#contention), a hold set Monday at 02:00 ending Tuesday at 08:00, missing counters and long suspend. Use exact boundary values rather than sleeping in tests.
 - [ ] Wire five-second online samples to the actor.
 - [ ] Implement all timeout, startup, hold and manual Off rules from the spec.
-- [ ] Derive the CS-01 lease target from verified enrollment evidence. Revoke on a volume or topology change. Test that renewal cannot change the approved target. Include loss of renewal, explicit Retry after three blocked attempts and a fresh full quiet period after activity.
+- [ ] Derive the target from verified enrollment. In the service idle suite use both CS-05 replies to exercise [VolumeId equality](CONTRACTS.md#root-binding). Grant only when current evidence matches both fields and the disk and topology checks pass. Reject a same-serial clone at acquisition and revoke on substitution during renewal. Never retarget an existing lease.
+- [ ] Cover loss of renewal, explicit Retry after three blocked attempts and a fresh full quiet period after activity.
 - [ ] Expired leases require a new observation period and lock checks.
 - [ ] Treat OS motor sleep separately from access.
 - [ ] Rerun `cargo test -p cs-core --test idle` and require all cases to pass. Also require `cargo test -p cs-service --test idle` to pass too.
@@ -380,28 +381,32 @@ Create the minimum runnable test target and build metadata before a task's first
 
 ### CS-13
 
-**Publish a reliable offline catalogue**  ·  Library  ·  G3
+**Walk NTFS directories and publish a reliable offline catalogue**  ·  Library  ·  G3
 
 **Requires** [CS-01](#cs-01)  ·  [Shared contract](CONTRACTS.md#library)
 
-**Files**  `crates/library/src/{store,scan,paths}.rs`, `crates/library/migrations/001_catalogue.sql`<br>
-**Acceptance set**  `crates/library/tests/scan.rs`<br>
+**Files**  `crates/library/Cargo.toml`, `crates/library/src/{store,scan,paths,ntfs}.rs`, `crates/library/tests/ntfs_walk.rs`, `crates/library/migrations/001_catalogue.sql`<br>
+**Acceptance set**  `crates/library/tests/scan.rs` and `crates/library/tests/ntfs_walk.rs`<br>
 **Contract**  `CS-01 traits → scan(Root, &dyn JobLease, &dyn RootBinding) -> Result<ScanReport, ScanError>`
 
-- [ ] Specify `interrupted_generation_is_hidden` in the acceptance set. Cancel mid-scan, deny access to a subtree and inject a junction outside the root. Preserve previous records, label stale coverage, never traverse the junction and round-trip unusual UTF-16 names.
-- [ ] **Integration case.** Test a denied subtree, a directory loop, disconnected root, rename, two hard links, Unicode edge cases and interruption just before publication. Keep the previous generation visible after a failed publish.
-- [ ] Run `cargo test -p cs-library --test scan` and confirm the missing behavior causes the expected failure.
-- [ ] Use only CS-01 fakes. In `wrong_volume_never_enumerates`, lease disk A and select a root mapped to volume B. Require VolumeMismatch and zero enumerations. In `root_changed_before_publish`, replace the directory identity on the same volume before commit. Preserve the last successful generation. Also revoke the lease between batches and verify no further reads.
+- [ ] Specify `interrupted_generation_is_hidden` in the scan suite. Simulate cancellation, disconnect, lease revocation between batches and root replacement just before publication. Stop further reads and preserve the last successful generation.
+- [ ] **Integration case.** In `ntfs_walk.rs` run `scan` through the production [NTFS binding and walker](CONTRACTS.md#root-binding) with a test lease on a temporary system-drive NTFS tree. Force multiple batches. Use real directory handles and real entries for every traversal case below.
+- [ ] Run `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk` on Windows and confirm the missing behaviors fail.
+- [ ] Implement the owner-side Windows `RootBinding` and `BoundRoot` in `ntfs.rs` with filesystem APIs only. Retain the checked root and perform the actual relative walk in `next_batch`. No dependency on `cs-win`, disk adapters, service or desktop. Keep CS-01 fakes for deterministic fault injection.
+- [ ] In `wrong_volume_never_enumerates`, change only the fixture target GUID while keeping the observed serial. Require VolumeMismatch before the first enumeration. Also reject a changed serial under the same GUID. Never use a second disk.
+- [ ] Seed a readable subtree, then deny listing that child using a reversible fixture-only ACL. Require a coverage warning, stale prior child records and continued sibling traversal. Restore the ACL during cleanup.
+- [ ] Create a junction to an ancestor and a junction to a sibling outside the scan root. Require termination, skipped-link reports and no visits to the outside sentinel. Clean up the links without traversing them.
+- [ ] Assert two hard-link names retain distinct paths and the same file ID. Rename a file between scans and verify the updated path. Round-trip unusual NTFS names, including non-BMP and unpaired UTF-16 code units, through stored raw components without lossy conversion.
 - [ ] Open the owner store on a fixed system path. Apply [root binding checks](CONTRACTS.md#root-binding) at entry, each batch and publication. Traverse via the retained root, preserve lossless names and skip reparse points without resolving their targets.
 - [ ] Own the [publication transaction](CONTRACTS.md#catalogue-publication) under migration 001. Use a per-root scan generation, cancellation tokens, bounded transactions and coverage records. Leave a previous complete generation queryable during scans. Preserve stale entries only under inaccessible subtrees.
 - [ ] Record skipped items, root exclusions and volume-relative identities in owner migration 001.
 - [ ] Keep entries, hash history and tags independent of mutable paths.
-- [ ] Rerun `cargo test -p cs-library --test scan` and require all cases to pass.
+- [ ] Rerun `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk` on Windows. Require both to pass. Record unavailable fixture capabilities as incomplete, never substitute fake traversal results.
 - [ ] Review the scoped diff and commit as `g3: publish a reliable offline catalogue`.
 
-**Return the catalogue generations.** Deliver the owner migration, synthetic directory builder, scan report and an immutable published-generation query for search and integrity consumers.
+**Return the catalogue generations.** Deliver the tested production walker, fixture builder, owner migration, scan report and an immutable published-generation query for search and integrity consumers.
 
-**Consumers** [CS-14](#cs-14) · [Assignment index](HANDOFF.md#task-index)
+**Consumers** [CS-14](#cs-14), [CS-15](#cs-15) · [Assignment index](HANDOFF.md#task-index)
 
 ### CS-14
 
@@ -410,20 +415,20 @@ Create the minimum runnable test target and build metadata before a task's first
 **Requires** [CS-13](#cs-13)  ·  [Shared contract](CONTRACTS.md#library)
 
 **Files**  `crates/library/src/{index,search,tags}.rs`, `crates/library/src/scan.rs`, `crates/library/src/store.rs`, `crates/library/migrations/002_search.sql`, `qa/fixtures/library.md`<br>
-**Acceptance set**  `crates/library/tests/search.rs` and `crates/library/tests/scan.rs`<br>
+**Acceptance set**  `crates/library/tests/search.rs`, `crates/library/tests/scan.rs` and `crates/library/tests/ntfs_walk.rs`<br>
 **Contract**  `ScanReport and local store → search(Query, Cursor) -> Page<EntrySummary>`
 
 - [ ] Specify `offline_is_local_only` in the acceptance set. Block all device, filesystem shell and thumbnail adapters. Test punctuation, short terms, accents, CJK, duplicate names, filtered pages, exclusions, stale timestamps and an absent drive. Searching still works.
 - [ ] **Integration case.** Instrument every entry point to live storage and shell metadata. Assert zero attempts on browse, filter, inspect, sort and copy-path. Measure 100 warm queries separately from fixture creation.
 - [ ] Add `index_failure_preserves_generation` and `readers_see_consistent_generation` to the search suite.
-- [ ] Run `cargo test -p cs-library --test search` to observe the missing behavior and `cargo test -p cs-library --test scan` for the CS-13 regression baseline.
+- [ ] Run `cargo test -p cs-library --test search` to observe the missing behavior and run both CS-13 regression suites, `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk`.
 - [ ] Extend CS-13’s `scan.rs` staging and `store.rs` transaction per [catalogue publication](CONTRACTS.md#catalogue-publication). Fault the FTS write and interrupt the final commit. On reopen verify the old tree and matching old search results. Retry successfully and confirm a single visible generation. Bind a cursor to query, sort order and generation. A changed generation returns a refresh instruction.
 - [ ] Define literal search for punctuation and short names, tag and extension filters, range semantics, stable ordering and a 100-row first page. Return icon categories without fetching shell metadata. No Tauri or hardware dependencies.
 - [ ] Backfill normalized names and relative paths with SQLite FTS5 in owner migration 002. Test upgrading a published 001 catalogue without reading its source disk.
 - [ ] Bind literal queries and escape operators.
 - [ ] Provide short-term fallback, stable paged ordering, tree navigation, tags, saved searches and cache-only properties.
 - [ ] Add a deterministic million-entry fixture generator and timed query set.
-- [ ] Rerun `cargo test -p cs-library --test search` and `cargo test -p cs-library --test scan`. Require both suites to pass. Run the million-entry benchmark against synthetic data and record warm p95 search latency and database size. The UI demonstration belongs to CS-15.
+- [ ] Rerun `cargo test -p cs-library --test search`, `cargo test -p cs-library --test scan` and `cargo test -p cs-library --test ntfs_walk`. Require all three suites to pass. The NTFS suite exercises publication on temporary fixtures. Search itself must remain entirely offline. Run the million-entry benchmark against synthetic data and record warm p95 search latency and database size. The UI demonstration belongs to CS-15.
 - [ ] Review the scoped diff and commit as `g3: search all catalogues without disk access`.
 
 **Return the offline query model.** Supply the paged search API, filter state, tree data, detail projections, saved-search persistence and deterministic benchmark inputs. Record fixture seed, count, hardware and measured p95.
@@ -434,16 +439,17 @@ Create the minimum runnable test target and build metadata before a task's first
 
 **Integrate the catalogue, leases and safe live selection**  ·  Library  ·  G3
 
-**Requires** [CS-07](#cs-07), [CS-08](#cs-08), [CS-14](#cs-14)  ·  [Shared contract](CONTRACTS.md#library)
+**Requires** [CS-05](#cs-05), [CS-07](#cs-07), [CS-08](#cs-08), [CS-13](#cs-13), [CS-14](#cs-14)  ·  [Shared contract](CONTRACTS.md#library)
 
-**Files**  `crates/library/src/resolve.rs`, `apps/desktop/src-tauri/src/{open,lease,root_binding}.rs`, `apps/desktop/src/{Catalogue,FileDetails,WakeDialog}.svelte`, `apps/desktop/src/catalogue.test.ts`, `apps/desktop/src-tauri/tests/lease.rs`<br>
+**Files**  `crates/library/src/resolve.rs`, `apps/desktop/src-tauri/src/{open,lease}.rs`, `apps/desktop/src/{Catalogue,FileDetails,WakeDialog}.svelte`, `apps/desktop/src/catalogue.test.ts`, `apps/desktop/src-tauri/tests/lease.rs`<br>
 **Acceptance set**  `crates/library/tests/resolve.rs`, `apps/desktop/src-tauri/tests/lease.rs` and `apps/desktop/src/catalogue.test.ts`<br>
 **Contract**  `EntryId and UserConsent → resolve_live(EntryId, UserConsent) -> Result<VerifiedEntry>`
 
 - [ ] Specify `junction_changed_after_search` in the acceptance set. Cancel yields no wake. A replacement disk, changed file ID, substituted junction or missing file produces a visible stale result and no shell call.
 - [ ] **Integration case.** Replace a directory with a junction between component checks. Substitute a same-name same-size object and cancel a wake prompt. Expect zero out-of-root opens and no arbitrary launch.
 - [ ] Run `cargo test -p cs-library --test resolve`, `cargo test -p cs-desktop --test lease` and `npm test --workspace apps/desktop -- --run src/catalogue.test.ts` and confirm the missing behavior causes the expected failure.
-- [ ] Implement [the owner-side Windows root binding](CONTRACTS.md#root-binding) and wire [the production guard](CONTRACTS.md#lease-interface) to CS-07. In the desktop lease suite, simulate a reused letter, a mismatched volume, a replaced directory and a redirected ancestor. Assert no enumeration on failed binding and no user path in service requests. Test lease loss during a scan, cancellation, a rejected Park while leased and no fake fallback. Test Rust and UI boundaries before live integration.
+- [ ] In `lease.rs`, wire the [production guard](CONTRACTS.md#lease-interface) to CS-07. Decode both CS-05 lease fixtures and pass the authenticated LeaseTarget unchanged to [CS-13’s production binding](CONTRACTS.md#root-binding). Use its handle-derived VolumeId and retained walker. No desktop traversal implementation.
+- [ ] In the desktop lease suite, bind a temporary NTFS root with a matching test target. Substitute only the GUID as in the same-serial fixture and require VolumeMismatch before enumeration. Cover a reused letter, replaced directory and redirected ancestor. No owner path may appear in service requests. Verify lease loss, cancellation, a rejected Park while leased and no fake fallback.
 - [ ] Bind the CS-14 query API to the tree, results and details views using bundled icons. Confirm zero device calls during offline browsing. Only explicit approved live actions may wake a disk.
 - [ ] Bind consent to one entry and action. Resolve the saved identity after wake, open relative to a verified root and hold verified handles through the operation. Offer rescan if the target has changed.
 - [ ] Keep live resolution in the owner process. Reject absolute components, parent traversal, redirected ancestors and substituted final files. Use the containing directory alone if file selection cannot be guaranteed.

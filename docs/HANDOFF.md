@@ -31,15 +31,15 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | [CS-04](DEVELOPMENT_PLAN.md#cs-04) | G0 | Windows | 03 | Qualify SATA standby and wake |
 | [CS-05](DEVELOPMENT_PLAN.md#cs-05) | G1 | Service | 02 | Secure the Windows service boundary |
 | [CS-06](DEVELOPMENT_PLAN.md#cs-06) | G1 | Service | 04, 05 | Serialize disk control and recover crashes |
-| [CS-07](DEVELOPMENT_PLAN.md#cs-07) | G1 | Policy | 06 | Implement idle, holds and startup rules |
+| [CS-07](DEVELOPMENT_PLAN.md#cs-07) | G1 | Policy | 05, 06 | Implement idle, holds and startup rules |
 | [CS-08](DEVELOPMENT_PLAN.md#cs-08) | G1 | Desktop | 05 | Build the tray and dashboard |
 | [CS-09](DEVELOPMENT_PLAN.md#cs-09) | G1 | Desktop | 07, 08 | Enroll and manage multiple disks |
 | [CS-10](DEVELOPMENT_PLAN.md#cs-10) | G1 | Integration | 09 | Validate the complete controller |
 | [CS-11](DEVELOPMENT_PLAN.md#cs-11) | G2 | Health | 06 | Bundle and isolate smartctl |
 | [CS-12](DEVELOPMENT_PLAN.md#cs-12) | G2 | Health | 07, 08, 11 | Report health without waking disks |
-| [CS-13](DEVELOPMENT_PLAN.md#cs-13) | G3 | Library | 01 | Publish a reliable offline catalogue |
+| [CS-13](DEVELOPMENT_PLAN.md#cs-13) | G3 | Library | 01 | Walk NTFS directories and publish a reliable offline catalogue |
 | [CS-14](DEVELOPMENT_PLAN.md#cs-14) | G3 | Library | 13 | Search all catalogues without disk access |
-| [CS-15](DEVELOPMENT_PLAN.md#cs-15) | G3 | Library | 07, 08, 14 | Integrate the catalogue, leases and safe live selection |
+| [CS-15](DEVELOPMENT_PLAN.md#cs-15) | G3 | Library | 05, 07, 08, 13, 14 | Integrate the catalogue, leases and safe live selection |
 | [CS-16](DEVELOPMENT_PLAN.md#cs-16) | G4 | Archive | 15 | Archive and retrieve ordinary files safely |
 | [CS-17](DEVELOPMENT_PLAN.md#cs-17) | G4 | Archive | 16 | Version baselines and verify files |
 | [CS-18](DEVELOPMENT_PLAN.md#cs-18) | G4 | Library | 17 | Find duplicate content offline |
@@ -47,14 +47,15 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | [CS-20](DEVELOPMENT_PLAN.md#cs-20) | G5 | Storage | 18, 19 | Protect and restore local records |
 | [CS-21](DEVELOPMENT_PLAN.md#cs-21) | G5 | Desktop | 10, 20 | Finish accessible interaction and errors |
 | [CS-22](DEVELOPMENT_PLAN.md#cs-22) | G5 | Packaging | 21 | Package, upgrade and remove safely |
-| [CS-23](DEVELOPMENT_PLAN.md#cs-23) | G5 | Release | 22 | Qualify hardware and prepare a release recommendation |
+| [CS-23](DEVELOPMENT_PLAN.md#cs-23) | G5 | Release | 22 | Qualify the supported hardware and prepare a release recommendation |
 
 ### Work that can overlap
 
 - **First** complete 01, including the [lease](CONTRACTS.md#lease-interface) and [root binding](CONTRACTS.md#root-binding) traits with independent fakes. Assign 02 and 13 as soon as the shared API lands. Each uses its own crate and a separate checkout.
-- **Library** run 13 → 14 on synthetic directories with the fake lease and independent volume mapping. After 13 integrates, 14 owns the edits to `scan.rs` and `store.rs` for [atomic catalogue publication](CONTRACTS.md#catalogue-publication). No Windows service, desktop, npm or hardware approval is required for either. Task 15 joins the search API from 14, the service reservation from 07 and the desktop shell from 08. It owns the catalogue UI, real owner-side root binding, renewal guard and approved live selection.
+- **Library** start 13 after 01. Use fakes for controlled failures and the production walker on temporary NTFS directories for traversal. No service, desktop, disk adapter or managed disk is required. After 13 integrates, 14 owns the edits to `scan.rs` and `store.rs` for [atomic catalogue publication](CONTRACTS.md#catalogue-publication) and reruns the real walker suite.
+- **Desktop integration** task 15 uses the CS-05 lease fixtures, CS-07 reservation, CS-08 shell, CS-13 walker and CS-14 search API. It owns the lease guard, catalogue UI and safe selection. Keep the walker in the library.
 - **Windows and service** after 02, run 03 → 04 alongside 05. Task 08 uses protocol fixtures from 05. Task 06 requires 04 and 05. Software proofs and simulated capabilities permit dependent code to proceed while hardware evidence stays pending.
-- **Controller and health** start 07 and 11 after 06. Once 07 and 08 land, 09 → 10 can proceed independently from catalogue integration. Task 12 also needs 11.
+- **Controller and health** after 06, start 07 and 11 in parallel. Task 07 also consumes the CS-05 lease fixtures. Once 07 and 08 land, 09 → 10 can proceed independently from catalogue integration. Task 12 also needs 11.
 - **Archive** continue 16 → 17, then split 18 and 19 once each has its listed inputs. The scheduler requires 12. Integrate both before 20.
 - **Release** combine 10 and 20 before 21 → 22 → 23. Implementation may proceed on simulated inputs while hardware checks remain open. The first release requires **all six gates** and CS-23 evidence. No preview release, reduced scope or live support claim follows from an intermediate milestone. Re-estimate after G0 using measured effort and test results.
 
@@ -66,6 +67,7 @@ Numbers in the fourth column are **direct software prerequisites**. All earlier 
 | Core model and protocol projections | 01 and 05 | Announce schema or enum changes with updated fixtures and producer/consumer tests. Never copy a private alternate protocol into the desktop |
 | Service startup, actor registration and commands | 05 and 06 | Later tasks add one module at a time. Coordinate edits to startup and request dispatch. Keep policy, health and job implementation out of the transport |
 | npm workspace, desktop CI, routes and global state | 08 | Feature owners own their view and tests. Integrate shared navigation and state registration serially |
+| [VolumeId and root binding](CONTRACTS.md#root-binding) | 01 | 05 owns the shared reply fixtures. 07 validates enrollment and renewal. 13 owns the NTFS walker and `ntfs_walk.rs`. 15 passes the decoded target to that walker without duplicating it |
 | SQLite migrations | 05 and 13 | Respect [migration ownership](CONTRACTS.md#library). Allocate unique numbers before a concurrent schema change. Preserve prior migration bytes |
 | Installer and release evidence | 22 and 23 | Reject mismatched artifacts. The exact candidate under review must match the checks and evidence |
 
@@ -93,6 +95,7 @@ pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
 | Rust | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
 | Desktop | `npm ci`, `npm run check --workspace apps/desktop`, `npm test --workspace apps/desktop -- --run` and `cargo check -p cs-desktop --locked` |
 | Shared protocol | Run service authorization, controller and desktop shelf suites on the same protocol fixtures. Reject schema drift |
+| NTFS traversal | Run `cargo test -p cs-library --test ntfs_walk` on Windows using a fresh temporary tree on the system drive. Use ordinary owner file handles and fixture-only ACLs. No disk enumeration, device commands or real enrollments. Report a skipped case as incomplete |
 | Catalogue migration | Run recovery plus the affected catalogue or integrity suite against new, prior and interrupted owner stores |
 | Packaging | Run both PowerShell validation commands in 22 and 23. Verify failure on faulty evidence and success on synthetic valid evidence |
 
